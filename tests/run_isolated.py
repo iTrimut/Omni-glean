@@ -14,6 +14,7 @@ MODULES = [
     'test_unknown_publication', 'test_single_archive', 'test_setup_web',
     'test_dashboard_policy', 'test_change_tracking', 'test_platform_support',
     'test_evidence_health', 'test_collector_portability', 'test_archive_md',
+    'test_export_html',
 ]
 
 

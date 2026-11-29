@@ -44,7 +44,7 @@ PYTHON_FILES = (
     'change_tracking.py', 'douyin_fetch.py', 'ths_fetch.py', 'media_cache.py',
     'platform_support.py', 'evidence_health.py', 'setup_support.py',
     'douyin_signer_apache.py', 'xtuis.py', 'setup_web.py', 'dashboard_server.py',
-    'secure_cookie_storage.py', 'maintain.py',
+    'secure_cookie_storage.py', 'maintain.py', 'export_html.py',
 )
 OTHER_FILES = ('requirements.txt', 'package.json', 'package-lock.json',
                'refresh_ths_cookie.cjs', 'encrypt_image.cjs', 'setup_douyin_login.cjs',

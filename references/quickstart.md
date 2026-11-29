@@ -117,6 +117,23 @@ Windows 使用前述安装目录的 `.venv\\Scripts\\python.exe` 和 `maintain.p
 
 查看任务和采集状态时只显示脱敏摘要，不输出 Cookie、Token、账号资料或帖子正文；不把“任务已注册”“服务商报告成功”当作“已采集齐/微信已读”。如果浏览器异常终止，检查私有 state 下 `.douyin-login-*` 临时目录是否需要清理；不要把 state、日志或归档上传公开仓库。
 
+## 导出成一张网页
+
+归档目录里的 Markdown 可以再合成一个可直接打开的单文件页面，给不熟悉 Markdown 的人看：
+
+```sh
+"/安装目录/.venv/bin/python" "/安装目录/export_html.py" --archive "$HOME/Desktop/作者内容归档"
+```
+
+也可以走维护命令（自动读取本安装配置里的归档目录）：
+
+```sh
+"/安装目录/.venv/bin/python" "/安装目录/maintain.py" export-html
+"/安装目录/.venv/bin/python" "/安装目录/maintain.py" export-html --output "$HOME/Desktop/归档.html" --embed-images
+```
+
+输出默认是归档目录下的 `index.html`，双击打开即可；`--embed-images` 会把本地配图内嵌成 base64，得到一个可单独转发、离线可看的单文件（体积随之变大）。页面只读取已登记的归档 Markdown 与配图，不读取 state、Cookie 或 Token，也不发起网络请求。Windows 使用安装目录的 `.venv\Scripts\python.exe`。
+
 ## 验证
 
 在隔离目录和空 HOME 中运行测试，不连接真实账号；缺失 Windows 机器时只能报告模拟结果。至少核验：多作者隔离与同 ID 冲突、分页中断续扫、移除作者与并发锁、原始发布时间与去重、私有 Cookie/Token 权限、安装器计划和回滚。真实平台登录、源站访问和微信公众号送达需要在用户授权环境中单独实测，不能把本仓库测试结果冒充实机验收。

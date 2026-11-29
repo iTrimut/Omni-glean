@@ -126,6 +126,22 @@ def _settings(root: Path):
     return path, text, value
 
 
+def _archive_root(root: Path = ROOT) -> Path:
+    """Resolve the archive directory from this installation's settings."""
+    try:
+        _, _, settings = _settings(root)
+        value = str(settings.get('archive_root') or '').strip()
+        if value:
+            return Path(value).expanduser()
+    except (OSError, ValueError, json.JSONDecodeError):
+        pass
+    override = os.environ.get('LOCAL_CONTENT_MONITOR_ARCHIVE_DIR', '').strip()
+    if override:
+        return Path(override).expanduser()
+    from platform_support import get_desktop_dir
+    return get_desktop_dir() / '作者内容归档'
+
+
 def _ensure_push_gate(root: Path) -> Path:
     from setup_support import private_write
     from platform_support import is_private_file
@@ -564,11 +580,14 @@ def main(argv=None) -> int:
     configure_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('login-douyin', 'enable-xtuis', 'disable-xtuis',
-                                           'author-status', 'list-revision-conflicts', 'skip-revision-conflict'))
+                                           'author-status', 'list-revision-conflicts', 'skip-revision-conflict',
+                                           'export-html'))
     parser.add_argument('--xtuis-token-file', type=Path, help='受限权限的本机 Token 文件；不要在命令行写入 Token。')
     parser.add_argument('--conflict-id', help='list-revision-conflicts 给出的完整脱敏标识。')
     parser.add_argument('--confirm-skip-remaining', action='store_true', help='明确确认跳过所选帖子的剩余分片。')
     parser.add_argument('--local-details', action='store_true', help='在本机显示作者或冲突的可辨认信息。')
+    parser.add_argument('--output', type=Path, help='export-html 的输出文件，默认 <归档>/index.html。')
+    parser.add_argument('--embed-images', action='store_true', help='export-html 把配图内嵌，生成真正单文件。')
     args = parser.parse_args(argv)
     try:
         if args.xtuis_token_file and args.action != 'enable-xtuis':
@@ -577,6 +596,8 @@ def main(argv=None) -> int:
             raise ValueError('冲突处理参数仅可用于跳过指定冲突。')
         if args.local_details and args.action not in ('list-revision-conflicts', 'author-status'):
             raise ValueError('详情选项仅可用于列出作者状态或冲突。')
+        if (args.output or args.embed_images) and args.action != 'export-html':
+            raise ValueError('导出选项仅可用于 export-html。')
         if args.action == 'login-douyin':
             login_douyin()
         elif args.action == 'disable-xtuis':
@@ -589,6 +610,9 @@ def main(argv=None) -> int:
             print(console_json({'conflicts':list_revision_conflicts(local_details=args.local_details)}))
         elif args.action == 'skip-revision-conflict':
             skip_revision_conflict(args.conflict_id, args.confirm_skip_remaining)
+        elif args.action == 'export-html':
+            from export_html import build as build_html
+            print(console_json(build_html(_archive_root(), args.output, embed_images=args.embed_images)))
         return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
         # Only fixed error messages and allowlisted diagnostic fields are emitted.
