@@ -1,0 +1,12 @@
+{
+  "name": "local-content-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local public-content collection and anonymous Tonghuashun browser renewal",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "puppeteer-core": "23.11.1"
+  }
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "多作者本地采集与微信推送"
+  short_description: "配置多个同花顺与抖音作者的本地采集归档和可选微信通知"
+  default_prompt: "使用 $multi-author-monitor 帮我在这台电脑配置指定作者的本地采集。"

@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>omni-glean · 它怎么跑</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #eef1f6; }
+  body { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; color: #1b2330; -webkit-font-smoothing: antialiased; }
+  .wrap { width: 1560px; margin: 0 auto; padding: 40px 46px 34px; }
+
+  .head { display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 2px solid #d8dee9; padding-bottom: 16px; }
+  h1 { font-size: 32px; margin: 0; letter-spacing: .5px; }
+  h1 small { font-size: 15px; font-weight: 400; color: #66707f; margin-left: 14px; letter-spacing: 0; }
+  .meta { font-size: 13px; color: #7b8494; text-align: right; line-height: 1.8; }
+  .meta b { color: #39424f; }
+
+  .banner { margin: 18px 0 22px; padding: 13px 18px; border-radius: 10px; background: #eef4ff; border: 1px solid #c3d4f5; font-size: 14px; line-height: 1.85; color: #24344f; }
+  .banner b { color: #1d4ed8; }
+  .banner code { background: #dfe9fb; padding: 1px 6px; border-radius: 4px; font-size: 13px; }
+
+  .lane { margin-bottom: 14px; background: #fff; border: 1px solid #dde3ec; border-radius: 14px; padding: 14px 18px 16px; }
+  .lane-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .chip { font-size: 13.5px; font-weight: 700; color: #fff; padding: 4px 12px; border-radius: 20px; }
+  .lane-sub { font-size: 12.5px; color: #77808f; }
+
+  .track { display: flex; flex-wrap: wrap; align-items: stretch; }
+  .node { background: #f8fafc; border: 1.5px solid var(--c, #94a3b8); border-radius: 10px; padding: 9px 12px; min-width: 112px; max-width: 258px; font-size: 13px; line-height: 1.5; display: flex; flex-direction: column; justify-content: center; }
+  .node .t { font-weight: 700; font-size: 13px; margin-bottom: 3px; }
+  .node .d { font-size: 11.8px; color: #6d7688; line-height: 1.45; }
+  .node .f { font-size: 10.8px; color: #8c95a6; margin-top: 4px; font-family: Consolas, monospace; }
+  .node.term { background: #f1f5f9; border-style: dashed; }
+  .arrow { display: flex; align-items: center; color: #aab3c2; font-size: 17px; padding: 0 6px; }
+
+  .grid2 { display: flex; gap: 14px; }
+  .grid2 > .lane { flex: 1; margin-bottom: 0; }
+
+  .legal { display: flex; gap: 13px; margin-top: 16px; }
+  .legal .box { flex: 1; border-radius: 12px; padding: 13px 16px; font-size: 12.6px; line-height: 1.7; }
+  .legal .box h4 { margin: 0 0 6px; font-size: 13px; }
+  .ok { background: #eefaf1; border: 1px solid #b7e4c4; }
+  .info { background: #eef4ff; border: 1px solid #c3d4f5; }
+  .warn { background: #fff8e8; border: 1px solid #f2d9a6; }
+  .legal ul { margin: 0; padding-left: 17px; }
+  .legal li { margin: 2px 0; }
+
+  .foot { margin-top: 18px; font-size: 11.5px; color: #8b93a1; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="head">
+    <h1>🌾 omni-glean · 它怎么跑<small>同花顺 + 抖音 → 本地 Markdown → 可选微信推送</small></h1>
+    <div class="meta">MIT License　·　Python 3.11+ / Node.js<br>macOS ✓　Windows ✓（一台实机验过）</div>
+  </div>
+
+  <div class="banner">
+    <b>一句话：</b>你给作者 ID，它每 5 分钟在本机抓一次，存成 Markdown；<b>默认不推送</b>，只有你显式开 <code>--xtuis</code> 才按「北京时间当天 + 有来源发布时间证据」筛出新帖发到微信。<br>
+    <b>三条硬边界：</b>不猜作者身份（昵称/短链不算）· 不承诺抓齐历史（分页断了就说未确认）· 发送结果不明时不自动重发。
+  </div>
+
+  <div class="lane">
+    <div class="lane-head">
+      <span class="chip" style="background:#2563eb">① 安装（一次性，人 + AI 一起做）</span>
+      <span class="lane-sub">入口：<code>tools/install.py</code> —— 装到全新独立目录，不覆盖已有安装</span>
+    </div>
+    <div class="track">
+      <div class="node" style="--c:#2563eb"><div class="t">确认四件事</div><div class="d">操作系统 / 作者主页或稳定 ID / 归档目录 / 要不要微信</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#2563eb"><div class="t">身份校验</div><div class="d">同花顺取 <b>user_code</b>，抖音取 <b>sec_uid</b>；只认 https 官方域名</div><div class="f">targets.py</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#2563eb"><div class="t">只读计划</div><div class="d">先看它打算做什么（去掉 --activate 只打印计划）</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#2563eb"><div class="t">建目录 + 依赖</div><div class="d">独立运行目录 · .venv · pip(<b>curl_cffi</b>) · npm(<b>puppeteer-core</b>)</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#2563eb"><div class="t">写配置</div><div class="d">targets.json（作者清单）+ 运行设置，私密文件收紧权限</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#2563eb"><div class="t">抖音首次登录</div><div class="d">独立浏览器资料目录，<b>本人扫码</b>；跳过则该平台不算配置成功</div><div class="f">setup_douyin_login.cjs</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#2563eb"><div class="t">注册后台任务</div><div class="d">macOS LaunchAgent / Windows 计划任务：<b>采集 300s</b> 一轮 + 本地看板</div></div>
+      <div class="arrow">→</div>
+      <div class="node term" style="--c:#2563eb"><div class="t">健康检查 + 看板地址</div><div class="d">返回 http://127.0.0.1:端口；<b>任务注册成功 ≠ 采集成功</b></div></div>
+    </div>
+  </div>
+
+  <div class="lane">
+    <div class="lane-head">
+      <span class="chip" style="background:#059669">② 采集（每 5 分钟，不需要 AI 常驻）</span>
+      <span class="lane-sub">入口：<code>multi_monitor.py</code> —— 每轮先拿 run.lock，作者之间状态互相隔离</span>
+    </div>
+    <div class="track">
+      <div class="node" style="--c:#059669"><div class="t">拿锁</div><div class="d">run.lock 独占，防止两个实例同时写</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#059669"><div class="t">读作者清单</div><div class="d">targets.json → 同步当前启用集合到 SQLite</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#059669"><div class="t">逐作者抓一页</div><div class="d">同花顺列表接口 / 抖音 aweme 接口<br>抖音需 <b>abogus 签名 + 本机 Cookie</b></div><div class="f">ths_fetch.py · douyin_fetch.py</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#059669"><div class="t">身份核对</div><div class="d">返回的 sec_uid / user_code 必须与配置一致，否则整页拒收</div><div class="f">_validate_page</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#059669"><div class="t">落库 + 断点</div><div class="d">帖子表 / 分页游标 / 每作者健康与最近成功时间</div><div class="f">monitor_target_* · monitor_scan_progress</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#059669"><div class="t">写 Markdown</div><div class="d">归档目录 + 图片本地缓存 + 变更追踪（同帖新版本记修订，不覆盖手改）</div><div class="f">archive_md.py · media_cache.py · change_tracking.py</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#059669"><div class="t">本地阅读</div><div class="d">只监听本机；健康页只给脱敏元数据</div><div class="f">dashboard_server.py</div></div>
+    </div>
+  </div>
+
+  <div class="lane">
+    <div class="lane-head">
+      <span class="chip" style="background:#ea580c">③ 推送（可选项，默认关）</span>
+      <span class="lane-sub">只有安装时显式 <code>--xtuis</code>，或事后 <code>maintain.py enable-xtuis</code>，才走这条线</span>
+    </div>
+    <div class="track">
+      <div class="node" style="--c:#ea580c"><div class="t">读本地记录</div><div class="d">只用本地已存档的帖子，不回抓</div><div class="f">xtuis.run</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#ea580c"><div class="t">时间证据闸门</div><div class="d">必须有<b>来源原始发布时间 + 完整时区</b>；采集/发现/修改时间一律不认</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#ea580c"><div class="t">当天 + 水位</div><div class="d">只看北京时间今天；首次启用取当天最新一篇当基线，之后跨作者全局水位升序推进，晚发现的旧帖不插队</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#ea580c"><div class="t">占位排队</div><div class="d">先落事件再发；同一帖不重发（已发帖的修订也不重发）</div><div class="f">_reserve</div></div>
+      <div class="arrow">→</div>
+      <div class="node" style="--c:#ea580c"><div class="t">发送</div><div class="d">POST 虾推啥；文本脱敏、图片只走可信图床</div><div class="f">_dispatch · _post</div></div>
+      <div class="arrow">→</div>
+      <div class="node term" style="--c:#ea580c"><div class="t">结果核对</div><div class="d">sending / unknown / failed / rate_limited 分开记；<b>结果不明就停下等人工核对</b>，不重发、不伪造成功</div></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="lane">
+      <div class="lane-head">
+        <span class="chip" style="background:#7c3aed">④ 日常运维</span>
+        <span class="lane-sub">都在安装目录里执行</span>
+      </div>
+      <div class="track">
+        <div class="node" style="--c:#7c3aed"><div class="t">作者增删</div><div class="d">add / list / remove，同一把配置锁</div><div class="f">targets.py</div></div>
+        <div class="arrow">→</div>
+        <div class="node" style="--c:#7c3aed"><div class="t">状态 / 重登 / 开关推送</div><div class="d">author-status · login-douyin · enable/disable-xtuis</div><div class="f">maintain.py</div></div>
+        <div class="arrow">→</div>
+        <div class="node" style="--c:#7c3aed"><div class="t">修订冲突</div><div class="d">同一帖已发一半又改稿 → 暂停推送，人工确认后才跳过剩余分片</div><div class="f">revision_conflict</div></div>
+      </div>
+    </div>
+
+    <div class="lane">
+      <div class="lane-head">
+        <span class="chip" style="background:#0f766e">⑤ 打包与发布</span>
+        <span class="lane-sub">维护者动作</span>
+      </div>
+      <div class="track">
+        <div class="node" style="--c:#0f766e"><div class="t">构建压缩包</div><div class="d">按安装器清单取文件 + 生成 SHA256SUMS + 整包摘要；已存在不覆盖</div><div class="f">tools/build_release.py</div></div>
+        <div class="arrow">→</div>
+        <div class="node" style="--c:#0f766e"><div class="t">CI 双平台</div><div class="d">macOS + Windows，Python 3.11 / 3.13：构建 → 校验 → 解压副本跑隔离测试</div><div class="f">.github/workflows/release-checks.yml</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="legal">
+    <div class="box ok">
+      <h4>许可</h4>
+      <ul>
+        <li>自有代码与文档：<b>MIT</b></li>
+        <li><code>dtk/signing/native/abogus.py</code>、<code>sm3.py</code>：<b>Apache-2.0</b>（Evil0ctal 固定提交，已保留 LICENSE + NOTICE）</li>
+        <li>旧 <code>vendor/mediacrawler_douyin.js</code>：<b>不在仓库内</b>，也不得重新加入</li>
+      </ul>
+    </div>
+    <div class="box warn">
+      <h4>需要你本人做的三件事</h4>
+      <ul>
+        <li>抖音首次登录要<b>你本人扫码</b>，AI 代替不了</li>
+        <li>推送 Token 只能你在本机隐藏输入，别贴进聊天</li>
+        <li>平台要验证码 / 拦截时，按官方指引处理，别绕过</li>
+      </ul>
+    </div>
+    <div class="box info">
+      <h4>已验证到哪一步</h4>
+      <ul>
+        <li>已验：多作者 / 分页 / 许可 / 安全设置的隔离测试</li>
+        <li>已验：一台 Windows 机器的临时安装 + 计划任务 + 看板 + 无 Cookie 采集</li>
+        <li><b>未验</b>：真实抖音登录、大批量作者、微信真实送达</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>源文件：docs/flow.html（可用浏览器打开或改完重新导出）</span>
+    <span>这张图描述代码声明的行为，不代表任何一台机器的实机验收</span>
+  </div>
+
+</div>
+</body>
+</html>

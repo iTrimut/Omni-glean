@@ -1,0 +1,35 @@
+# Local environments and generated files
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+
+# Private local state and credentials
+runtime/
+state/
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.log
+install-settings.json
+collector-settings.json
+targets.json
+targets.json.lock
+install-recovery.json
+task.plist
+dashboard.plist
+task-collector.xml
+task-dashboard.xml
+task.example.xml
+dashboard.example.xml
+.env
+.env.*
+*_latest.json
+*cookie*.txt
+*cookie*.json
+*.pem
+*.key
+*.p12
+*.pfx

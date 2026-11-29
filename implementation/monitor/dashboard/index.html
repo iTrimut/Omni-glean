@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>作者 · 内容档案</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><div class="brand-mark" aria-hidden="true">文</div><div><h1>作者<span> · </span>内容档案</h1><p>保留原文，随时回看。</p></div></div>
+    <div class="top-actions"><div class="status-stack"><span id="sync-status" class="sync-state" role="status"><i></i><span>正在读取归档</span></span><span id="delivery-status" class="sync-state delivery-state" role="status"><i></i><span>微信：正在核对状态</span></span></div><button id="refresh" class="button refresh-button" type="button" title="检查桌面归档和微信状态"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.2 6.2A8 8 0 0 1 20 12M4 12a8 8 0 0 0 13.8 5.8"/></svg><span>检查更新</span></button></div>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="归档筛选">
+      <div class="nav-caption">阅读档案</div>
+      <nav class="source-nav">
+        <button type="button" class="nav-item active" data-source="all"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></span><span class="nav-label">全部内容</span><span class="nav-count" id="count-all">0</span></button>
+        <button type="button" class="nav-item" data-source="tonghuashun"><span class="platform-mark ths">同</span><span class="nav-label">同花顺</span><span class="nav-count" id="count-ths">0</span></button>
+        <button type="button" class="nav-item" data-source="douyin"><span class="platform-mark dy">抖</span><span class="nav-label">抖音</span><span class="nav-count" id="count-dy">0</span></button>
+        <button type="button" class="nav-item changes-nav" id="changes-filter"><span class="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.8 6.2L20 11l-6.2 1.8L12 19l-1.8-6.2L4 11l6.2-1.8L12 3zM19 17v4m-2-2h4"/></svg></span><span class="nav-label">最近变化</span><span class="nav-count" id="count-changes">0</span></button>
+      </nav>
+      <section class="date-filter"><div class="filter-heading"><label for="date">按日期查看</label><button type="button" id="clear-date" hidden>清除</button></div><input id="date" type="date" aria-label="按发布日期筛选"></section>
+      <div class="sidebar-bottom"><div class="archive-stat"><strong id="archive-days">0</strong><span>天的内容沉淀</span></div><div class="local-note"><i></i><span>桌面 Markdown 归档<br><span>自动同步本机更改</span></span></div></div>
+    </aside>
+    <section class="entry-pane" aria-label="内容列表">
+      <div class="list-heading"><div class="eyebrow" id="list-eyebrow">全部平台</div><div class="list-title-row"><h2 id="list-title">内容时间线</h2><span id="filtered-count">0 条</span></div><label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input id="search" type="search" placeholder="搜索主题或原文" autocomplete="off" aria-label="搜索主题或原文"><span aria-hidden="true">⌕</span></label><div class="compact-date"><label for="compact-date">发布日期</label><input id="compact-date" type="date" aria-label="按发布日期筛选"><button id="clear-compact-date" type="button" hidden>清除</button></div><div class="list-toolbar"><span id="list-context">按发布时间排列</span><select id="sort" aria-label="时间排序"><option value="newest">新到旧</option><option value="oldest">旧到新</option></select></div></div>
+      <div id="entry-list" class="entry-list" aria-live="polite"><div class="list-empty"><span class="empty-symbol">—</span><p>正在读取桌面归档…</p></div></div>
+      <div id="change-toast" class="change-toast" hidden><span></span><button type="button">查看变化 <span aria-hidden="true">↗</span></button></div>
+    </section>
+    <main id="reader-pane" class="reader-pane" aria-label="原文阅读">
+      <div id="reader-empty" class="reader-empty"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M13 12h17c5 0 8 3 8 7v35c0-4-3-7-8-7H13V12zM38 19c0-4 3-7 8-7h7v35h-7c-5 0-8 3-8 7M20 23h9M20 30h9M20 37h6"/></svg><h2>留一个安静的阅读空间</h2><p>从左侧选择一条内容，查看完整原文和配图。</p></div>
+      <article id="reader" class="reader" hidden>
+        <div class="reader-topline"><button id="back-to-list" type="button" class="back-button"><span aria-hidden="true">←</span> 返回列表</button><div class="reader-location"><span id="detail-source" class="source-tag"></span><span id="detail-date"></span></div><a id="original-link" class="original-link" target="_blank" rel="noopener noreferrer">查看原文 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M10 4H4v16h16v-6"/></svg></a></div>
+        <div class="article-content"><div class="article-kicker"><span id="detail-author"></span><span id="detail-change" class="change-badge" hidden></span></div><h2 id="detail-title"></h2><div class="article-meta"><span id="detail-time"></span><span class="meta-divider"></span><span id="detail-length"></span></div><div class="section-rule"><span>原文</span><i></i></div><div id="detail-text" class="original-text"></div><section class="images-section"><div class="section-rule"><span>配图 <span id="detail-image-count"></span></span><i></i></div><div id="detail-images" class="image-grid"></div><p id="image-empty" class="image-empty"></p></section><footer class="article-footer"><span class="footer-dot"></span><div>来自桌面归档<span id="detail-modified"></span></div></footer></div>
+      </article>
+    </main>
+  </div>
+  <dialog id="image-dialog" class="image-dialog" aria-label="放大查看配图"><div class="lightbox-toolbar"><span id="lightbox-caption"></span><button id="close-image" type="button" aria-label="关闭配图">×</button></div><div class="lightbox-body"><button id="previous-image" class="lightbox-arrow" type="button" aria-label="上一张图片">‹</button><img id="lightbox-image" alt=""><button id="next-image" class="lightbox-arrow" type="button" aria-label="下一张图片">›</button></div><div class="lightbox-hint">使用 ← → 切换，Esc 关闭</div></dialog>
+</body>
+</html>
