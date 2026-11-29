@@ -188,10 +188,18 @@ JS = """
   var count = document.getElementById('count');
   var state = {author:null, platform:null, text:''};
 
+  // 搜索索引在加载时算一次，避免把正文重复写进 HTML 属性。
+  cards.forEach(function(card){
+    var title = card.querySelector('.title');
+    var text = card.querySelector('.text');
+    card.dataset.haystack = [card.dataset.author || '', title ? title.textContent : '',
+                             text ? text.textContent : ''].join(' ').toLowerCase();
+  });
+
   function matches(card){
     if(state.author && card.dataset.author !== state.author) return false;
     if(state.platform && card.dataset.platform !== state.platform) return false;
-    if(state.text && card.dataset.search.indexOf(state.text) < 0) return false;
+    if(state.text && card.dataset.haystack.indexOf(state.text) < 0) return false;
     return true;
   }
   function apply(){
@@ -299,10 +307,9 @@ def _render_card(row: dict) -> str:
         for shot in row["images"]
     )
     source_link = ('<a href="%s" target="_blank" rel="noopener noreferrer">原文链接</a>' % _esc(row["url"])) if row["url"] else ""
-    search_blob = " ".join([row["author"], row["title"], row["text"]]).lower().replace('"', " ")
     return """
 <article class="card" data-author="%(author_attr)s" data-platform="%(platform_attr)s"
-         data-ts="%(ts)d" data-upd="%(upd)d" data-search="%(search)s">
+         data-ts="%(ts)d" data-upd="%(upd)d">
   <div class="meta">
     <span class="badge %(badge_class)s">%(platform)s</span>
     <span class="author">%(author)s</span>
@@ -322,7 +329,6 @@ def _render_card(row: dict) -> str:
         "platform_attr": _esc(row["platform"]),
         "ts": row["published"]["sort"],
         "upd": row["updated"]["sort"] or row["published"]["sort"],
-        "search": _esc(search_blob),
         "badge_class": badge_class,
         "platform": _esc(row["platform_label"]),
         "author": _esc(row["author"]),
@@ -435,7 +441,7 @@ def build(archive_root: Path, output: Path | None = None, *, title: str | None =
     rows, warnings = collect(root, embed_images=embed_images)
     target = Path(output).expanduser() if output else root / DEFAULT_NAME
     page = render(rows, title=title or ("%s · 内容归档" % root.name),
-                  archive_name=str(root), generated=datetime.now(TZ).strftime("%Y-%m-%d %H:%M"))
+                  archive_name=root.name, generated=datetime.now(TZ).strftime("%Y-%m-%d %H:%M"))
     target.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix=".export-html-", suffix=".tmp", dir=str(target.parent))
     try:
