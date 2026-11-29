@@ -7,7 +7,8 @@
 [![License](https://img.shields.io/badge/License-MIT-3B82F6?style=for-the-badge)](./LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-F59E0B?style=for-the-badge)](https://www.python.org/)
 [![免费](https://img.shields.io/badge/%E5%85%8D%E8%B4%B9-0%E5%85%83-10B981?style=for-the-badge)]()
-[![平台](https://img.shields.io/badge/macOS-%E2%9C%93%20%7C%20Windows-%E2%9C%93-6366F1?style=for-the-badge)]()
+[![平台](https://img.shields.io/badge/macOS-%E2%9C%93-3B82F6?style=for-the-badge)]()
+[![Windows](https://img.shields.io/badge/Windows-%E5%AE%9E%E6%B5%8B%E4%B8%80%E5%8F%B0-F59E0B?style=for-the-badge)]()
 
 </div>
 
