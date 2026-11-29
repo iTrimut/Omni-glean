@@ -13,6 +13,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+try:
+    import private_acl
+except ModuleNotFoundError:  # direct invocation from the repository root
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import private_acl
+
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('_resume_installer', ROOT / 'tools' / 'install.py')
 install = importlib.util.module_from_spec(spec)
@@ -89,6 +95,8 @@ class ResumeInstallTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         activate.assert_called_once()
 
+    @unittest.skipUnless(private_acl.tempdir_is_private(),
+                         'temporary directories are not private on this platform')
     def test_login_failure_can_resume_and_keeps_existing_private_token(self):
         kwargs = {'author': 'douyin=synthetic_id'}
         with patch.object(install, 'acquire_xtuis_token', return_value='synthetic-token'):
@@ -104,6 +112,8 @@ class ResumeInstallTests(unittest.TestCase):
         self.assertNotIn('synthetic-token', output + err)
         deps.assert_not_called(); qr.assert_called_once(); activate.assert_called_once()
 
+    @unittest.skipUnless(private_acl.tempdir_is_private(),
+                         'temporary directories are not private on this platform')
     def test_changed_existing_token_is_not_overwritten_or_reused(self):
         kwargs = {'author': 'douyin=synthetic_id'}
         with patch.object(install,'acquire_xtuis_token',return_value='synthetic-token'):

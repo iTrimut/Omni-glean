@@ -75,15 +75,17 @@ jobs:
           test_runner = destination / 'multi-author-monitor' / 'tests' / 'run_isolated.py'
           # The runner downloads public test dependencies, then uses synthetic
           # data and temporary state. It does not require accounts or secrets.
-          #
-          # The installation tests require a private directory ACL that can be
-          # verified, which a hosted Windows runner does not provide (its temp
-          # directory inherits Administrators/Users ACEs). Windows jobs verify
-          # the package but skip the suite; run it on a real desktop instead.
-          if sys.platform.startswith('win'):
-              print('Windows: package built and verified; skipping the isolated '
-                    'suite because private-ACL installation checks need a real '
-                    'desktop session (see README).')
-              raise SystemExit(0)
-          subprocess.run([sys.executable, str(test_runner)], check=True)
+          # Tests that need a private temporary directory skip themselves on
+          # platforms whose temp directory cannot satisfy that check.
+          result = subprocess.run([sys.executable, str(test_runner)],
+                                  capture_output=True, text=True, errors='replace')
+          sys.stdout.write(result.stdout[-12000:])
+          sys.stderr.write(result.stderr[-12000:])
+          if result.returncode:
+              # Log downloads are not reachable from every network; surface the
+              # tail as annotations so the reason is visible in the UI and API.
+              tail = (result.stdout + '\n' + result.stderr).strip().splitlines()[-12:]
+              for line in tail:
+                  print('::error::' + line.replace('\n', ' ')[:900])
+              raise SystemExit(result.returncode)
           PY

@@ -124,12 +124,15 @@ Markdown 是给你自己翻的；想给家里人看、或者想一眼扫完所�
 
 ## 🧪 CI 跑到哪一步（别误会）
 
-GitHub Actions 上每次推送都会：
+GitHub Actions 上每次推送，**macOS 和 Windows 都会**（Python 3.11 / 3.13 两个版本）：
 
-- **macOS**（Python 3.11 / 3.13）：构建发布包 → 校验 `SHA256SUMS` → 解压 → 跑完整隔离测试
-- **Windows**（Python 3.11 / 3.13）：构建发布包 → 校验 `SHA256SUMS` → **跳过测试套件**
+1. 构建发布包
+2. 校验包内 `SHA256SUMS` 与文件安全（路径、链接、重复项）
+3. 解压到临时目录，跑完整的隔离测试套件（88 个用例）
 
-Windows 跳过不是偷懒：安装流程要求"私有目录 ACL 可验证"，而托管 runner 的临时目录继承了 `Administrators`/`Users` 的 ACE，这个前提在 CI 里不成立。与其把失败测试改成假绿，不如把边界写清楚——Windows 的安装类用例请在真实桌面上按 `references/quickstart.md` 跑。
+唯一的环境差异：Windows 托管 runner 的临时目录继承了 `Administrators`/`Users` 的 ACE，满足不了"私有目录可验证"这个前提，所以**依赖它的 4 个安装类用例会自动跳过**（连同其他平台相关用例，共 13 个 skip），其余照跑。
+
+这不是把失败改成假绿——是给这类用例加了显式的前置条件判断（`tests/private_acl.py`），条件不满足就跳过并在输出里说明。真实 Windows 上的安装类验收仍然要在你自己机器上按 `references/quickstart.md` 跑一遍。
 
 ## 🌟 关于
 

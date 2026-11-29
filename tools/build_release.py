@@ -26,6 +26,7 @@ CORE = (
     'LICENSES/Apache-2.0.txt', 'LICENSES/Evil0ctal-NOTICE.txt', 'LICENSES/SCOPE.md',
     'agents/openai.yaml', 'references/quickstart.md', 'tools/install.py',
     'tools/build_release.py', 'tools/windows_smoke.py', 'tests/run_isolated.py', 'tests/test_installer.py',
+    'tests/private_acl.py',
     'tests/test_runner_helper_python.py', 'tests/test_build_release.py', 'tests/test_resume_install.py',
     'tests/test_cli_encoding.py', 'tests/test_windows_smoke.py',
 )

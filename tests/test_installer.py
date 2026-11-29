@@ -16,6 +16,12 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+try:
+    import private_acl
+except ModuleNotFoundError:  # direct invocation from the repository root
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import private_acl
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -292,6 +298,8 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text())['token'],'synthetic-token')
         self.assertTrue(install._load_runtime_support(self.target).is_private_file(path))
 
+    @unittest.skipUnless(private_acl.tempdir_is_private(),
+                         'temporary directories are not private on this platform')
     def test_xtuis_explicit_activation_never_prints_token(self):
         def fake_which(name):return '/synthetic/' + name
         with patch.object(install,'platform_name',return_value='macos'), \
@@ -308,6 +316,8 @@ class InstallerTests(unittest.TestCase):
         self.assertNotIn('synthetic-token',output+errors)
         self.assertEqual(json.loads((self.target/'collector-settings.json').read_text())['channel'],'xtuis')
 
+    @unittest.skipUnless(private_acl.tempdir_is_private(),
+                         'temporary directories are not private on this platform')
     def test_xtuis_private_file_activation_uses_actual_private_writer(self):
         tokenfile=self.root/'token.json'
         support=install._load_runtime_support(self.source)
