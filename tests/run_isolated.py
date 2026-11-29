@@ -47,10 +47,30 @@ def main():
         python = virtualenv / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
         subprocess.run([str(python), '-m', 'pip', 'install', '-r', str(monitor / 'requirements.txt')],
                        cwd=repo, env=environment, check=True)
-        subprocess.run([str(python), '-B', '-m', 'unittest', 'discover', '-s', 'tests',
-                        '-p', 'test_*.py', '-q'], cwd=repo, env=environment, check=True)
-        subprocess.run([str(python), '-B', '-m', 'unittest', '-q', *MODULES],
-                       cwd=monitor, env=environment, check=True)
+        _run_checked([str(python), '-B', '-m', 'unittest', 'discover', '-s', 'tests',
+                      '-p', 'test_*.py', '-q'], cwd=repo, env=environment)
+        _run_checked([str(python), '-B', '-m', 'unittest', '-q', *MODULES],
+                     cwd=monitor, env=environment)
+
+
+def _run_checked(command, *, cwd, env) -> None:
+    """Run one suite and end the output with the failing test names.
+
+    CI log downloads are not reachable from every network, so the list of
+    failing tests is echoed last; workflows can surface it as an annotation.
+    """
+    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True,
+                            text=True, errors='replace')
+    if result.returncode == 0:
+        return
+    combined = (result.stdout or '') + '\n' + (result.stderr or '')
+    print(combined[-20000:])
+    failures = [line.strip() for line in combined.splitlines()
+                if line.startswith(('FAIL:', 'ERROR:'))]
+    print('=== failing tests (%d) ===' % len(failures))
+    for line in failures:
+        print(line)
+    raise SystemExit(result.returncode)
 
 
 if __name__ == '__main__':
