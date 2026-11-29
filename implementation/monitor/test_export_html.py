@@ -97,6 +97,32 @@ class ExportHtmlTests(unittest.TestCase):
         self.assertIn("data:image/png;base64,", inlined)
         self.assertGreater(embedded["bytes"], plain["bytes"])
 
+    def test_date_sidebar_lists_each_day_with_counts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_document(root, name="2026-11-29_a.md", source="douyin", post_id="a",
+                           author="作者甲", title="当天一", text="x",
+                           published="2026-11-29T09:00:00+08:00")
+            write_document(root, name="2026-11-29_b.md", source="douyin", post_id="b",
+                           author="作者乙", title="当天二", text="x",
+                           published="2026-11-29T21:00:00+08:00")
+            write_document(root, name="2026-11-28_c.md", source="tonghuashun", post_id="c",
+                           author="作者甲", title="前一天", text="x",
+                           published="2026-11-28T10:00:00+08:00")
+            write_document(root, name="未知时间_d.md", source="douyin", post_id="d",
+                           author="作者丙", title="没时间", text="x", published="")
+            summary = export_html.build(root)
+            page = (root / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(summary["entries"], 4)
+        self.assertIn('class="dates"', page)
+        self.assertIn('data-day="2026-11-29"', page)
+        self.assertIn('data-day="2026-11-28"', page)
+        self.assertIn('11-29', page)
+        self.assertIn('未知时间', page)
+        # 每张卡片都带 data-day，未知时间的卡片为空值
+        self.assertEqual(page.count('data-day="2026-11-29"'), 3)  # 1 个日期按钮 + 2 张卡片
+        self.assertIn('data-day=""', page)
+
     def test_empty_archive_still_writes_a_readable_page(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

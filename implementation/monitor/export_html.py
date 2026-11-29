@@ -144,6 +144,24 @@ input[type=search]{flex:1 1 260px;min-width:200px}
 button.plain{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px 12px;color:var(--ink);font-size:13px;cursor:pointer;font-family:inherit}
 .hint{color:var(--muted);font-size:12.5px;margin:8px 0 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+.layout{display:flex;gap:18px;align-items:flex-start}
+.main{flex:1 1 auto;min-width:0}
+.dates{flex:0 0 176px;position:sticky;top:112px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 9px;box-shadow:var(--shadow);max-height:calc(100vh - 132px);overflow:auto}
+.dates .dtitle{font-size:11.5px;color:var(--muted);letter-spacing:.6px;margin:2px 7px 7px}
+.day{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;background:none;border:0;border-radius:8px;padding:6px 8px;font-size:13px;color:var(--ink);cursor:pointer;font-family:inherit;text-align:left;line-height:1.45}
+.day:hover{background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.day.active{background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent);font-weight:700}
+.day .n{font-size:12px;font-weight:600;color:var(--muted)}
+.day.active .n{color:var(--accent)}
+.daybar{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:9px 14px;margin-bottom:12px;font-size:13.5px;color:var(--muted)}
+.daybar[hidden]{display:none}
+.daybar b{color:var(--ink)}
+@media(max-width:900px){
+  .layout{display:block}
+  .dates{position:static;max-height:none;display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;margin-bottom:12px}
+  .dates .dtitle{display:none}
+  .day{white-space:nowrap;width:auto}
+}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px 14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:9px}
 .card[hidden]{display:none}
 .meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12.5px;color:var(--muted)}
@@ -170,7 +188,8 @@ h2.title{margin:0;font-size:17.5px;line-height:1.45;letter-spacing:.2px}
 #lightbox button{background:rgba(255,255,255,.12);color:#fff;border:0;border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer}
 noscript p{color:var(--warn)}
 @media print{
-  .controls,#lightbox,.more{display:none}
+  .controls,#lightbox,.more,.dates{display:none}
+  .layout{display:block}
   body{background:#fff}
   .card{break-inside:avoid;box-shadow:none;border-color:#ccc}
   .text{max-height:none}
@@ -186,7 +205,7 @@ JS = """
   var sortSel = document.getElementById('sort');
   var grid = document.getElementById('grid');
   var count = document.getElementById('count');
-  var state = {author:null, platform:null, text:''};
+  var state = {author:null, platform:null, text:'', day:''};
 
   // 搜索索引在加载时算一次，避免把正文重复写进 HTML 属性。
   cards.forEach(function(card){
@@ -199,6 +218,10 @@ JS = """
   function matches(card){
     if(state.author && card.dataset.author !== state.author) return false;
     if(state.platform && card.dataset.platform !== state.platform) return false;
+    if(state.day){
+      if(state.day === 'unknown'){ if(card.dataset.day) return false; }
+      else if(card.dataset.day !== state.day) return false;
+    }
     if(state.text && card.dataset.haystack.indexOf(state.text) < 0) return false;
     return true;
   }
@@ -212,6 +235,16 @@ JS = """
     if(count) count.textContent = shown;
     var none = document.getElementById('none');
     if(none) none.hidden = shown !== 0;
+    var bar = document.getElementById('daybar');
+    if(bar){
+      if(state.day){
+        var active = document.querySelector('.day[data-day="' + state.day + '"]');
+        bar.hidden = false;
+        bar.textContent = '正在看 ' + (active ? active.dataset.label : state.day) + ' 的采集：' + shown + ' 篇';
+      } else {
+        bar.hidden = true;
+      }
+    }
   }
   function resort(){
     var mode = sortSel ? sortSel.value : 'published';
@@ -224,6 +257,18 @@ JS = """
   }
   if(q) q.addEventListener('input', function(){ state.text = q.value.trim().toLowerCase(); apply(); });
   if(sortSel) sortSel.addEventListener('change', resort);
+  document.querySelectorAll('.day').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      state.day = btn.dataset.day || '';
+      document.querySelectorAll('.day').forEach(function(other){ other.classList.toggle('active', other === btn); });
+      apply();
+      var grid = document.getElementById('grid');
+      if(grid){
+        var top = grid.getBoundingClientRect().top + window.scrollY - 150;
+        window.scrollTo({top: Math.max(0, top), behavior: 'smooth'});
+      }
+    });
+  });
   document.querySelectorAll('.chip[data-author]').forEach(function(btn){
     btn.addEventListener('click', function(){
       var value = btn.dataset.author;
@@ -309,7 +354,7 @@ def _render_card(row: dict) -> str:
     source_link = ('<a href="%s" target="_blank" rel="noopener noreferrer">原文链接</a>' % _esc(row["url"])) if row["url"] else ""
     return """
 <article class="card" data-author="%(author_attr)s" data-platform="%(platform_attr)s"
-         data-ts="%(ts)d" data-upd="%(upd)d">
+         data-day="%(day)s" data-ts="%(ts)d" data-upd="%(upd)d">
   <div class="meta">
     <span class="badge %(badge_class)s">%(platform)s</span>
     <span class="author">%(author)s</span>
@@ -327,6 +372,7 @@ def _render_card(row: dict) -> str:
 </article>""" % {
         "author_attr": _esc(row["author"]),
         "platform_attr": _esc(row["platform"]),
+        "day": _esc(row["published"]["day"]),
         "ts": row["published"]["sort"],
         "upd": row["updated"]["sort"] or row["published"]["sort"],
         "badge_class": badge_class,
@@ -364,6 +410,26 @@ def render(rows: list[dict], *, title: str, archive_name: str, generated: str) -
                 % (_esc(row["platform"]), _esc(row["platform_label"]))
             )
     cards = "".join(_render_card(row) for row in rows) or ""
+    groups: dict[str, dict] = {}
+    for row in rows:
+        day = row["published"]["day"]
+        key = day or "unknown"
+        bucket = groups.setdefault(key, {"count": 0, "short": "未知时间", "full": "未知发布时间"})
+        bucket["count"] += 1
+        if day:
+            bucket["short"] = "%s %s" % (day[5:], row["published"]["weekday"])
+            bucket["full"] = "%s %s" % (day, row["published"]["weekday"])
+    order = sorted((key for key in groups if key != "unknown"), reverse=True)
+    if "unknown" in groups:
+        order.append("unknown")
+    day_buttons = "".join(
+        '<button class="day" type="button" data-day="%(key)s" data-label="%(full)s">%(short)s'
+        '<span class="n">%(count)d</span></button>' % {
+            "key": _esc(key), "full": _esc(groups[key]["full"]),
+            "short": _esc(groups[key]["short"]), "count": groups[key]["count"],
+        }
+        for key in order
+    )
     span = ("%s ~ %s" % (min(days), max(days))) if days else "—"
     return """<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
@@ -398,13 +464,23 @@ def render(rows: list[dict], *, title: str, archive_name: str, generated: str) -
       <button class="plain" id="theme" type="button">切换深浅色</button>
     </div>
     <div class="row" style="margin-top:9px">%(platform_chips)s%(chips)s</div>
-    <p class="hint">点作者标签筛选，再点一次取消；点图片看大图，← → 翻页，Esc 关闭。</p>
+    <p class="hint">左侧点日期只看那天的采集；点作者标签筛选，再点一次取消；点图片看大图，← → 翻页，Esc 关闭。</p>
   </div>
 
   <noscript><p>当前浏览器禁用了 JavaScript：搜索和筛选不可用，但下面所有文章都能正常阅读。</p></noscript>
 
-  <div class="grid" id="grid">%(cards)s</div>
-  <div class="empty" id="none" hidden>没有符合条件的文章。</div>
+  <div class="layout">
+    <aside class="dates" id="dates">
+      <div class="dtitle">日期</div>
+      <button class="day active" type="button" data-day="" data-label="全部">全部<span class="n">%(total)d</span></button>
+      %(day_buttons)s
+    </aside>
+    <div class="main">
+      <div class="daybar" id="daybar" hidden></div>
+      <div class="grid" id="grid">%(cards)s</div>
+      <div class="empty" id="none" hidden>没有符合条件的文章。</div>
+    </div>
+  </div>
 </div>
 
 <div id="lightbox">
@@ -429,6 +505,7 @@ def render(rows: list[dict], *, title: str, archive_name: str, generated: str) -
         "author_count": len(authors),
         "platform_count": len(platforms),
         "span": _esc(span),
+        "day_buttons": day_buttons,
         "platform_chips": "".join(unique_platform),
         "chips": chips,
         "cards": cards or '<div class="empty">归档里还没有文章。先跑一轮采集，或检查归档目录。</div>',
