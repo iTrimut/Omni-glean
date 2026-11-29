@@ -121,6 +121,15 @@ Markdown 是给你自己翻的；想给家里人看、或者想一眼扫完所�
 - 查状态：`maintain.py author-status`（默认只给数量，加 `--local-details` 才显示作者身份）
 - 打发布包：`python3 tools/build_release.py --output ../omni-glean.zip`，包内自带 `SHA256SUMS` 可逐文件校验
 
+## 🧪 CI 跑到哪一步（别误会）
+
+GitHub Actions 上每次推送都会：
+
+- **macOS**（Python 3.11 / 3.13）：构建发布包 → 校验 `SHA256SUMS` → 解压 → 跑完整隔离测试
+- **Windows**（Python 3.11 / 3.13）：构建发布包 → 校验 `SHA256SUMS` → **跳过测试套件**
+
+Windows 跳过不是偷懒：安装流程要求"私有目录 ACL 可验证"，而托管 runner 的临时目录继承了 `Administrators`/`Users` 的 ACE，这个前提在 CI 里不成立。与其把失败测试改成假绿，不如把边界写清楚——Windows 的安装类用例请在真实桌面上按 `references/quickstart.md` 跑。
+
 ## 🌟 关于
 
 这东西是给我自己盯几个作者写的，坑都是我真踩过的。现在是 MIT——你爱怎么改怎么改，商用也行。有想法、或者踩了新坑，Issues 里说一声。

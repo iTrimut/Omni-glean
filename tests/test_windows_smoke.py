@@ -56,7 +56,7 @@ class WindowsSmokeTests(unittest.TestCase):
                 'HOME': 'synthetic-other-home'}, clear=True):
             root = Path(tmp)
             env = smoke._clean_env(root)
-            self.assertTrue(env['PATH'].startswith('/system32'))
+            self.assertTrue(env['PATH'].startswith(str(Path('/system32'))))
             self.assertTrue(env['PATH'].endswith('synthetic-path'))
             self.assertEqual(env['HOME'], str(root / 'home'))
             self.assertNotIn('LOCAL_MONITOR_DOUYIN_COOKIE_FILE', env)
@@ -79,7 +79,7 @@ class WindowsSmokeTests(unittest.TestCase):
         with patch.object(smoke.subprocess,'run',return_value=SimpleNamespace(returncode=0)) as run:
             smoke._run(['schtasks.exe','/Query'],env=env)
         args, kwargs=run.call_args
-        self.assertEqual(args[0][0],'/trusted/system32/schtasks.exe')
+        self.assertEqual(args[0][0], str(Path('/trusted/system32') / 'schtasks.exe'))
         self.assertEqual(kwargs['cwd'],'/private/tmp')
         self.assertIs(kwargs['stdin'],smoke.subprocess.DEVNULL)
 

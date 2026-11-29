@@ -151,7 +151,7 @@
       <div class="track">
         <div class="node" style="--c:#0f766e"><div class="t">构建压缩包</div><div class="d">按安装器清单取文件 + 生成 SHA256SUMS + 整包摘要；已存在不覆盖</div><div class="f">tools/build_release.py</div></div>
         <div class="arrow">→</div>
-        <div class="node" style="--c:#0f766e"><div class="t">CI 双平台</div><div class="d">macOS + Windows，Python 3.11 / 3.13：构建 → 校验 → 解压副本跑隔离测试</div><div class="f">.github/workflows/release-checks.yml</div></div>
+        <div class="node" style="--c:#0f766e"><div class="t">CI 双平台</div><div class="d">macOS 跑构建+校验+全量隔离测试；Windows 只构建+校验（私有 ACL 在托管 runner 不可验证）</div><div class="f">.github/workflows/release-checks.yml</div></div>
       </div>
     </div>
   </div>
