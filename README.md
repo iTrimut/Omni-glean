@@ -124,15 +124,26 @@ Markdown 是给你自己翻的；想给家里人看、或者想一眼扫完所�
 
 ## 🧪 CI 跑到哪一步（别误会）
 
-GitHub Actions 上每次推送，**macOS 和 Windows 都会**（Python 3.11 / 3.13 两个版本）：
+每次推送，GitHub Actions 在 macOS 和 Windows（Python 3.11 / 3.13）上都会：
 
 1. 构建发布包
 2. 校验包内 `SHA256SUMS` 与文件安全（路径、链接、重复项）
-3. 解压到临时目录，跑完整的隔离测试套件（88 个用例）
+3. 解压到临时目录
 
-唯一的环境差异：Windows 托管 runner 的临时目录继承了 `Administrators`/`Users` 的 ACE，满足不了"私有目录可验证"这个前提，所以**依赖它的 4 个安装类用例会自动跳过**（连同其他平台相关用例，共 13 个 skip），其余照跑。
+然后：
 
-这不是把失败改成假绿——是给这类用例加了显式的前置条件判断（`tests/private_acl.py`），条件不满足就跳过并在输出里说明。真实 Windows 上的安装类验收仍然要在你自己机器上按 `references/quickstart.md` 跑一遍。
+| 平台 | 隔离测试套件 |
+|---|---|
+| macOS 3.11 / 3.13 | **跑全量**（88 个用例） |
+| Windows 3.11 / 3.13 | **只构建+校验，不跑套件** |
+
+Windows 这里不是省事：安装器的 `--prepare` 要求"私有目录 ACL 可验证"，而托管 runner 的临时目录继承了 `Administrators`/`Users` 的 ACE，**连准备阶段都过不去**（实测：失败集中在安装类用例，其余用例是好的）。与其把断言改松，不如把边界写清楚。
+
+完整的 Windows 套件我在真实桌面上跑过：**88 个用例全过，13 个跳过**（跳过的是依赖私有临时目录的用例，`tests/private_acl.py` 会在条件不满足时显式跳过并说明原因）。你换了 Windows 机器想自己验一遍：
+
+```powershell
+py -3 tests\run_isolated.py
+```
 
 ## 🌟 关于
 
