@@ -14,6 +14,7 @@ import os
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import IO
@@ -44,7 +45,7 @@ def console_json(value, *, indent=None) -> str:
 
 @contextmanager
 def douyin_cookie_lock(path: Path | str):
-    """Serialize a short cookie-file read or atomic replacement, not login."""
+    """Serialize requests, access restrictions and session replacement for one cookie file."""
     path = Path(path)
     lock_path = path.with_name(path.name + '.lock')
     if not path.parent.is_dir() or path.is_symlink() or lock_path.is_symlink():
@@ -265,3 +266,34 @@ def is_private_file(path: Path | str) -> bool:
         return not bool(info.st_mode & 0o077)
     except OSError:
         return False
+
+
+# The login helper also writes diagnostics. Only these fixed messages may be
+# forwarded to the terminal while the browser is open.
+_LOGIN_PROGRESS = frozenset((
+    '页面加载较慢，请在已打开的抖音窗口继续完成登录。',
+    '未能自动置前，请切换到独立浏览器窗口完成登录。',
+    '请本人完成抖音官方验证。确认已登录且无风险提示后，在此终端输入 SAVE 并回车；如有风险提示，请输入取消或关闭登录窗口。',
+    '请在本机交互终端运行抖音登录，才能由本人确认保存。',
+))
+
+
+def run_douyin_login(node: str, script: Path, env: dict):
+    """Inherit the real terminal input and expose only allowlisted progress."""
+    command = [node, str(script)]
+    with subprocess.Popen(command, cwd=script.parent, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, encoding='utf-8', errors='replace') as child:
+        diagnostic = ''
+        watchdog = threading.Timer(750, child.kill)
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            for line in child.stdout:
+                message = line.rstrip('\r\n')
+                if message in _LOGIN_PROGRESS:
+                    print(message, file=sys.stderr, flush=True)
+                elif message.startswith('YEREN_LOGIN_STATUS ') and len(message) <= 1024:
+                    diagnostic = message
+            return subprocess.CompletedProcess(command, child.wait(), stdout='', stderr=diagnostic)
+        finally:
+            watchdog.cancel()

@@ -9,7 +9,7 @@ import tempfile
 
 MODULES = [
     'test_targets', 'test_author_status', 'test_multi_author_collectors', 'test_multi_monitor',
-    'test_multi_pagination', 'test_douyin_login', 'test_secure_cookie_storage', 'test_maintain', 'test_maintain_xtuis', 'test_conflict_recovery',
+    'test_multi_pagination', 'test_douyin_access', 'test_douyin_login', 'test_secure_cookie_storage', 'test_maintain', 'test_maintain_xtuis', 'test_conflict_recovery',
     'test_douyin_signer_apache', 'test_today_policy', 'test_xtuis',
     'test_unknown_publication', 'test_single_archive', 'test_setup_web',
     'test_dashboard_policy', 'test_change_tracking', 'test_platform_support',

@@ -44,7 +44,7 @@ PYTHON_FILES = (
     'change_tracking.py', 'douyin_fetch.py', 'ths_fetch.py', 'media_cache.py',
     'platform_support.py', 'evidence_health.py', 'setup_support.py',
     'douyin_signer_apache.py', 'xtuis.py', 'setup_web.py', 'dashboard_server.py',
-    'secure_cookie_storage.py', 'maintain.py', 'export_html.py',
+    'secure_cookie_storage.py', 'douyin_access.py', 'maintain.py', 'export_html.py',
 )
 OTHER_FILES = ('requirements.txt', 'package.json', 'package-lock.json',
                'refresh_ths_cookie.cjs', 'encrypt_image.cjs', 'setup_douyin_login.cjs',
@@ -429,7 +429,7 @@ def _private_recovery_directories(target: Path, *, include_runtime: bool = False
 
 
 def _save_recovery(target: Path, files: list[Path], *, stage: str) -> None:
-    if stage not in ('prepared', 'dependencies_ready', 'activated'):
+    if stage not in ('prepared', 'dependencies_ready', 'login_cleanup_pending', 'activated'):
         raise ValueError('Invalid recovery stage.')
     _private_recovery_directories(target)
     marker = target / 'state' / 'install-recovery.json'
@@ -469,7 +469,7 @@ def _verify_recovery(target: Path, archive: Path, targets: list[dict], files: li
     if not isinstance(data, dict) or data.get('version') != 1 or data.get('root') != str(target.resolve()):
         raise ValueError('Recovery marker does not belong to this directory.')
     stage = data.get('stage')
-    if stage not in ('prepared', 'dependencies_ready'):
+    if stage not in ('prepared', 'dependencies_ready', 'login_cleanup_pending'):
         raise ValueError('This installation is already active or its recovery stage is unknown.')
     if not isinstance(settings, dict) or configured != targets or settings.get('archive_dir') != str(archive) or \
        settings.get('channel') != channel or settings.get('node_path', '') != (node or '') or \
@@ -652,7 +652,7 @@ def install_dependencies(target: Path, system: str, node: str, npm: str) -> None
 
 def _sanitized_login_diagnostic(stderr: str) -> str:
     """Extract fixed stage/type values only; never echo raw browser output."""
-    stages = {'prepare','browser_launch','page_setup','navigation','wait_for_login','private_save','unknown'}
+    stages = {'prepare','browser_launch','page_setup','navigation','wait_for_login','private_save','interactive_input','unknown'}
     kinds = {'Error','TypeError','TimeoutError','ProtocolError','TargetCloseError','AbortError'}
     prefix = 'YEREN_LOGIN_STATUS '
     for line in reversed((stderr or '').splitlines()):
@@ -672,6 +672,10 @@ def _sanitized_login_diagnostic(stderr: str) -> str:
     return ''
 
 
+class LoginCleanupPending(RuntimeError):
+    """The new session was already saved; only profile cleanup is pending."""
+
+
 def login_douyin(target: Path, system: str, node: str, browser: str | None = None) -> None:
     """Open an isolated login browser; a human must complete any verification."""
     env = os.environ.copy()
@@ -682,17 +686,36 @@ def login_douyin(target: Path, system: str, node: str, browser: str | None = Non
         env['LOCAL_MONITOR_CHROME_PATH'] = browser
     env['PATH'] = os.pathsep.join([str(Path(node).parent), env.get('PATH', '')])
     print('将打开隔离的抖音登录窗口，请由本人完成扫码或验证。若窗口没有显示，请切换到 Chrome 或 Edge，在窗口列表中查找抖音页面。', file=sys.stderr, flush=True)
-    result = subprocess.run([node, str(target / 'setup_douyin_login.cjs')], cwd=target, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=360)
-    if '未能自动置前，请切换到独立浏览器窗口完成登录。' in (result.stdout or '').splitlines():
-        print('未能自动置前，请切换到独立浏览器窗口完成登录。', file=sys.stderr)
-    # Browser/helper output is never echoed: it can contain private values.
+    support = _load_runtime_support(target)
+    result = support.run_douyin_login(node, target / 'setup_douyin_login.cjs', env)
+    if result.returncode == 2:
+        raise LoginCleanupPending('抖音会话已保存，但临时浏览器资料清理失败。请关闭此次登录窗口，检查 state 下的 .douyin-login-* 临时目录后使用 --resume。')
     if result.returncode != 0:
         raise RuntimeError('Douyin login did not complete; no task was registered.' +
                            _sanitized_login_diagnostic(result.stderr))
-    support = _load_runtime_support(target)
     if not support.is_private_file(target / 'state' / 'douyin_cookie.txt'):
         raise PermissionError('Douyin session is missing or not private; no task was registered.')
+
+
+def _verify_saved_login(target: Path) -> None:
+    if any((target / 'state').glob('.douyin-login-*')):
+        raise LoginCleanupPending('抖音会话已保存。请关闭此次登录窗口并清理 state 下遗留的 .douyin-login-* 临时资料，再使用 --resume。')
+    sys.path.insert(0, str(SOURCE))
+    try:
+        from secure_cookie_storage import confirmed_cookie_available
+        if not confirmed_cookie_available(target / 'state' / 'douyin_cookie.txt'):
+            raise ValueError('无法确认已保存的抖音会话。请检查本机私有会话和验证状态，处理后再恢复安装。')
+    finally:
+        sys.path.remove(str(SOURCE))
+
+
+def _install_login(target: Path, files: list[Path], system: str, node: str, browser: str | None) -> None:
+    try:
+        login_douyin(target, system, node, browser)
+    except LoginCleanupPending:
+        _save_recovery(target, files, stage='login_cleanup_pending')
+        raise
+
 
 def macos_plist(target: Path | str, role: str = 'collector', *, archive: Path | str | None = None, port: int | None = None) -> bytes:
     target = Path(target)
@@ -1031,8 +1054,10 @@ def main(argv: list[str] | None = None) -> int:
                 if stage == 'prepared':
                     install_dependencies(target, system, node, npm)
                     _save_recovery(target, files, stage='dependencies_ready')
-                if any(item['platform'] == 'douyin' for item in targets) and not args.skip_douyin_login:
-                    login_douyin(target, system, node, browser)
+                if stage == 'login_cleanup_pending':
+                    _verify_saved_login(target)
+                elif any(item['platform'] == 'douyin' for item in targets) and not args.skip_douyin_login:
+                    _install_login(target, files, system, node, browser)
                 if system == 'macos':
                     _ensure_recovery_template(target / 'task.plist', macos_plist(target))
                     _ensure_recovery_template(target / 'dashboard.plist', macos_plist(target, 'dashboard', archive=archive, port=dashboard_port))
@@ -1051,7 +1076,7 @@ def main(argv: list[str] | None = None) -> int:
                             activate_windows(target, sid, archive, dashboard_port, start_collector=False,
                                              allow_existing_templates=True)
                 except Exception:
-                    _save_recovery(target, files, stage='dependencies_ready')
+                    _save_recovery(target, files, stage='login_cleanup_pending' if stage == 'login_cleanup_pending' else 'dependencies_ready')
                     raise
             # Registration occurs under the lock, but an immediate collector run
             # must start only after the lock has been released.
@@ -1067,7 +1092,7 @@ def main(argv: list[str] | None = None) -> int:
                               'wechat_verified':False, 'dashboard_url':f'http://127.0.0.1:{dashboard_port}/',
                               'dashboard_verified':True,
                               'douyin_login': ('not_applicable' if not any(item['platform'] == 'douyin' for item in targets) else
-                                                'not_verified' if args.skip_douyin_login else 'completed_locally'),
+                                                'not_verified' if args.skip_douyin_login and stage != 'login_cleanup_pending' else 'completed_locally'),
                               'note':'Account access, source availability and any requested WeChat delivery must be verified separately.'}, ensure_ascii=False))
             return 0
         # Refuse all existing targets before writing. Never remove the target
@@ -1086,7 +1111,7 @@ def main(argv: list[str] | None = None) -> int:
                     install_dependencies(target, system, node, npm)
                     _save_recovery(target, files, stage='dependencies_ready')
                 if args.activate and any(item['platform'] == 'douyin' for item in targets) and not args.skip_douyin_login:
-                    login_douyin(target, system, node, browser)
+                    _install_login(target, files, system, node, browser)
                 if system == 'macos':
                     _write_private(target / 'task.plist', macos_plist(target))
                     _write_private(target / 'dashboard.plist', macos_plist(target, 'dashboard', archive=archive, port=dashboard_port))
@@ -1110,6 +1135,8 @@ def main(argv: list[str] | None = None) -> int:
                         _save_recovery(target, files, stage='dependencies_ready')
                         print('Activation failed; no existing task was changed. The prepared runtime was retained.', file=sys.stderr)
                         return 1
+        except LoginCleanupPending:
+            raise
         except Exception:
             print('Preparation failed; an incomplete target may remain for inspection.', file=sys.stderr)
             raise

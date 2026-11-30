@@ -22,6 +22,7 @@ import targets
 from platform_support import acquire_file_lock, prepare_private_output, configure_console, console_json
 
 ROOT = Path(__file__).resolve().parent
+HISTORY_RECHECK_SECONDS = 24 * 60 * 60
 TARGETS_FILE = Path(os.environ.get("LOCAL_MONITOR_TARGETS_FILE", str(ROOT / "targets.json")))
 
 
@@ -43,6 +44,14 @@ def ensure_target_schema(db: sqlite3.Connection) -> None:
             source TEXT NOT NULL, target_id TEXT NOT NULL,
             cursor TEXT, state TEXT NOT NULL, reason TEXT,
             PRIMARY KEY(source,target_id));
+        CREATE TABLE IF NOT EXISTS monitor_scan_heads (
+            source TEXT NOT NULL, target_id TEXT NOT NULL, cursor TEXT, last_full_scan REAL,
+            PRIMARY KEY(source,target_id));
+        CREATE TABLE IF NOT EXISTS monitor_scan_segments (
+            id INTEGER PRIMARY KEY, source TEXT NOT NULL, target_id TEXT NOT NULL,
+            cursor TEXT NOT NULL, stop_cursor TEXT);
+        CREATE INDEX IF NOT EXISTS monitor_scan_segment_queue
+            ON monitor_scan_segments(source,target_id,id);
         CREATE TABLE IF NOT EXISTS monitor_scan_seen_cursors (
             source TEXT NOT NULL, target_id TEXT NOT NULL, cursor TEXT NOT NULL,
             PRIMARY KEY(source,target_id,cursor));
@@ -50,6 +59,15 @@ def ensure_target_schema(db: sqlite3.Connection) -> None:
     columns = {row[1] for row in db.execute("PRAGMA table_info(monitor_target_posts)")}
     if 'state' not in columns:
         db.execute("ALTER TABLE monitor_target_posts ADD COLUMN state TEXT NOT NULL DEFAULT 'saved'")
+    # Import an older installation's unfinished traversal once. Its seen cursors
+    # still belong to this first segment. A legacy 'complete' row has no head
+    # boundary proof, so its next verified head starts a conservative rescan.
+    db.execute('''INSERT INTO monitor_scan_segments(source,target_id,cursor)
+        SELECT p.source,p.target_id,p.cursor FROM monitor_scan_progress p
+        WHERE p.cursor IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM monitor_scan_heads h WHERE h.source=p.source AND h.target_id=p.target_id)
+        AND NOT EXISTS (SELECT 1 FROM monitor_scan_segments q
+            WHERE q.source=p.source AND q.target_id=p.target_id)''')
     db.commit()
 
 
@@ -127,11 +145,66 @@ def _validate_page(page: object, source: str, target_id: str) -> dict:
             "reason": reason if isinstance(reason, str) and reason in _REASONS else "unverified_page"}
 
 
+def _first_segment(db, key):
+    return db.execute('''SELECT id,cursor,stop_cursor FROM monitor_scan_segments
+        WHERE source=? AND target_id=? ORDER BY id LIMIT 1''', key).fetchone()
+
+
+def _checkpoint(db, key, page, requested_cursor, conflicts):
+    """Register a changed head or advance one segment after its records are saved."""
+    segment = _first_segment(db, key)
+    continuation = page.get("next_cursor")
+    reason = "ownership_conflict" if conflicts else (
+        page["reason"] if page["continuity"] == "unverified" else None)
+    if reason is None and requested_cursor is None:
+        previous = db.execute('''SELECT cursor,last_full_scan FROM monitor_scan_heads
+            WHERE source=? AND target_id=?''', key).fetchone()
+        previous_cursor, last_full_scan = previous or (None, None)
+        # Revisit older edits periodically, while an unchanged head normally
+        # needs no extra requests. A new segment ends only at a cursor boundary
+        # established by the preceding head, never at a familiar or pinned ID.
+        recheck = not segment and last_full_scan is not None and (
+            time.time() - last_full_scan >= HISTORY_RECHECK_SECONDS)
+        if continuation and (continuation != previous_cursor or recheck):
+            if not segment or segment[1] != continuation:
+                db.execute('''INSERT INTO monitor_scan_segments(source,target_id,cursor,stop_cursor)
+                    VALUES (?,?,?,?)''', (*key, continuation, None if recheck else previous_cursor))
+            if not segment:
+                db.execute("DELETE FROM monitor_scan_seen_cursors WHERE source=? AND target_id=?", key)
+        if page["complete"]:
+            last_full_scan = time.time()
+        db.execute('''INSERT INTO monitor_scan_heads(source,target_id,cursor,last_full_scan)
+            VALUES (?,?,?,?) ON CONFLICT(source,target_id) DO UPDATE SET
+            cursor=excluded.cursor,last_full_scan=excluded.last_full_scan''',
+            (*key, continuation, last_full_scan))
+    elif reason is None:
+        if not segment or segment[1] != requested_cursor:
+            raise RuntimeError("The saved pagination checkpoint changed.")
+        if continuation == requested_cursor or (continuation and db.execute(
+                "SELECT 1 FROM monitor_scan_seen_cursors WHERE source=? AND target_id=? AND cursor=?",
+                (*key, continuation)).fetchone()):
+            reason = "repeated_cursor"
+        elif page["complete"] or continuation == segment[2]:
+            db.execute("DELETE FROM monitor_scan_segments WHERE id=?", (segment[0],))
+            db.execute("DELETE FROM monitor_scan_seen_cursors WHERE source=? AND target_id=?", key)
+            if page["complete"] and segment[2] is None:
+                db.execute("UPDATE monitor_scan_heads SET last_full_scan=? WHERE source=? AND target_id=?",
+                           (time.time(), *key))
+        else:
+            db.execute("UPDATE monitor_scan_segments SET cursor=? WHERE id=?", (continuation, segment[0]))
+            db.execute("INSERT INTO monitor_scan_seen_cursors(source,target_id,cursor) VALUES (?,?,?)",
+                       (*key, requested_cursor))
+    pending = _first_segment(db, key)
+    state = "unverified" if reason else "partial" if pending else "complete"
+    db.execute('''INSERT INTO monitor_scan_progress(source,target_id,cursor,state,reason)
+        VALUES (?,?,?,?,?) ON CONFLICT(source,target_id) DO UPDATE SET
+        cursor=excluded.cursor,state=excluded.state,reason=excluded.reason''',
+        (*key, pending[1] if pending else None, state, reason))
+    return state
+
+
 def _persist_page(db: sqlite3.Connection, target: dict, page: dict, *,
-                  cursor: str | None, state: str, reason: str | None,
-                  snapshot: bool = False, reset_seen: bool = False,
-                  seen_cursor: str | None = None,
-                  conflict_cursor: str | None = None) -> dict:
+                  requested_cursor: str | None) -> dict:
     """Save one page; only advance its checkpoint in the saved-row transaction."""
     source, target_id, records = target["platform"], target["account_id"], page["records"]
     # A duplicate post ID with conflicting page data is not safe to archive.
@@ -166,34 +239,21 @@ def _persist_page(db: sqlite3.Connection, target: dict, page: dict, *,
             db.execute('''INSERT OR IGNORE INTO monitor_target_posts(source,target_id,post_id,state)
                 VALUES (?,?,?,'reserved')''', (source, target_id, post_id))
             accepted.append(record)
-    if conflict_count:
-        # Never advance past a partially attributable page. A later run may
-        # retry the same cursor after the conflict has been resolved.
-        cursor, state, reason, reset_seen, seen_cursor = (
-            conflict_cursor, "unverified", "ownership_conflict", False, None)
     archived = {"created": 0, "updated": 0, "errors": []}
     if accepted:
         archived = archive_md.sync_source_records(accepted, monitor.ARCHIVE)
         if archived.get("errors"):
             raise RuntimeError("archive did not save all records")
-        if snapshot:
+        if requested_cursor is None:
             _write_snapshot(_snapshot_path(source, target_id), accepted)
     with db:
         monitor.register_trusted_publications(db, source, accepted)
         db.executemany('''UPDATE monitor_target_posts SET state='saved'
             WHERE source=? AND target_id=? AND post_id=?''',
             [(source, target_id, str(record["id"])) for record in accepted])
-        if reset_seen:
-            db.execute("DELETE FROM monitor_scan_seen_cursors WHERE source=? AND target_id=?",
-                       (source, target_id))
-        if seen_cursor is not None:
-            db.execute('''INSERT OR IGNORE INTO monitor_scan_seen_cursors(source,target_id,cursor)
-                VALUES (?,?,?)''', (source, target_id, seen_cursor))
-        db.execute('''INSERT INTO monitor_scan_progress(source,target_id,cursor,state,reason)
-            VALUES (?,?,?,?,?) ON CONFLICT(source,target_id) DO UPDATE SET
-            cursor=excluded.cursor,state=excluded.state,reason=excluded.reason''',
-            (source, target_id, cursor, state, reason))
+        state = _checkpoint(db, (source, target_id), page, requested_cursor, conflict_count)
     return {"created": archived.get("created", 0), "updated": archived.get("updated", 0),
+            "history_state": state,
             "saved_count": len(accepted), "conflicts": conflict_count,
             "identity_basis": sorted({record.get("identity_basis") for record in accepted
                                       if isinstance(record.get("identity_basis"), str) and
@@ -212,8 +272,6 @@ def collect_targets(db: sqlite3.Connection, configured: list[dict]) -> list[dict
         attempted = monitor.now()
         try:
             collector = importlib.import_module(monitor.COLLECTORS[source])
-            old = db.execute('''SELECT cursor,state,reason FROM monitor_scan_progress
-                WHERE source=? AND target_id=?''', (source, target_id)).fetchone()
             # No two requests to the same platform start in the same second.
             if source in requested_sources:
                 time.sleep(1)
@@ -227,23 +285,7 @@ def collect_targets(db: sqlite3.Connection, configured: list[dict]) -> list[dict
                 results.append({"platform": source, "account_id": target_id,
                                 "ok": False, "state": "empty_unverified", "count": 0})
                 continue
-            old_cursor = old[0] if old and old[0] else None
-            if old_cursor:
-                # The new head is for fresh posts, not a replacement for the
-                # older traversal's last known recoverable cursor.
-                next_cursor, history_state, reason, reset_seen = (
-                    old_cursor,
-                    "unverified" if head["continuity"] == "unverified" else old[1],
-                    head["reason"] if head["continuity"] == "unverified" else old[2], False)
-            elif head["continuity"] == "more":
-                next_cursor, history_state, reason, reset_seen = head["next_cursor"], "partial", None, True
-            elif head["complete"]:
-                next_cursor, history_state, reason, reset_seen = None, "complete", None, True
-            else:
-                next_cursor, history_state, reason, reset_seen = None, "unverified", head["reason"], True
-            archived = _persist_page(db, target, head, cursor=next_cursor, state=history_state,
-                                     reason=reason, snapshot=True, reset_seen=reset_seen,
-                                     conflict_cursor=old_cursor)
+            archived = _persist_page(db, target, head, requested_cursor=None)
             total = archived["saved_count"]
             created, updated = archived.get("created", 0), archived.get("updated", 0)
             bases = set(archived["identity_basis"])
@@ -275,27 +317,13 @@ def collect_targets(db: sqlite3.Connection, configured: list[dict]) -> list[dict
                         time.sleep(1)
                         page = _validate_page(collector.fetch_page(target=target, cursor=cursor),
                                               source, target_id)
-                        next_cursor = page["next_cursor"] if page["continuity"] == "more" else None
-                        repeated = bool(next_cursor and (next_cursor == cursor or db.execute('''SELECT 1 FROM monitor_scan_seen_cursors
-                            WHERE source=? AND target_id=? AND cursor=?''',
-                            (source, target_id, next_cursor)).fetchone()))
-                        if page["continuity"] == "unverified" or repeated:
-                            # Persist the page's valid records, but never replace
-                            # a known-good checkpoint with a suspicious cursor.
-                            state, reason, next_cursor, seen = "unverified", ("repeated_cursor" if repeated else page["reason"]), cursor, None
-                        elif page["complete"]:
-                            state, reason, next_cursor, seen = "complete", None, None, cursor
-                        else:
-                            state, reason, seen = "partial", None, cursor
-                        saved = _persist_page(db, target, page, cursor=next_cursor, state=state,
-                                              reason=reason, seen_cursor=seen,
-                                              conflict_cursor=cursor)
+                        saved = _persist_page(db, target, page, requested_cursor=cursor)
                         total += saved["saved_count"]
                         created += saved.get("created", 0)
                         updated += saved.get("updated", 0)
                         bases.update(saved["identity_basis"])
                         history_conflicts += saved["conflicts"]
-                        if state != "partial" or saved["conflicts"]:
+                        if saved["history_state"] != "partial":
                             break
                     except Exception as exc:
                         # The previous committed checkpoint and all earlier

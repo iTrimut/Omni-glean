@@ -1,6 +1,7 @@
 /* Explicit, user-driven Douyin login using an isolated temporary profile. */
 'use strict';
 const path = require('path');
+const readline = require('readline');
 const {spawnSync} = require('child_process');
 const {loadPuppeteer, findChromeExecutable} = require('./refresh_ths_cookie.cjs');
 
@@ -46,7 +47,7 @@ function scopedCookies(cookies, now = Date.now() / 1000) {
   if (!Array.isArray(cookies) || cookies.length > 500) return [];
   return cookies.filter(cookie => {
     if (!cookie || !COOKIE_NAMES.has(cookie.name) || typeof cookie.value !== 'string' ||
-        !cookie.value || cookie.value.length > 8192 || /[\x00-\x20\x7f;]/.test(cookie.value) ||
+        !cookie.value || cookie.value.length > 8192 || /[^\x21-\x7e]|;/.test(cookie.value) ||
         typeof cookie.domain !== 'string') return false;
     const domain = cookie.domain.toLowerCase().replace(/^\./, '');
     if (domain !== 'douyin.com' && domain !== 'www.douyin.com') return false;
@@ -87,14 +88,33 @@ function createHelper({python, stateEnv = process.env, spawn = spawnSync} = {}) 
   };
 }
 
+function terminalConfirmation(signal) {
+  if (!process.stdin.isTTY || signal.aborted) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const input = readline.createInterface({input:process.stdin, terminal:false});
+    let approved = false;
+    const close = () => input.close();
+    input.once('line', line => { approved = line.trim() === 'SAVE'; close(); });
+    input.once('error', close);
+    input.once('close', () => {
+      signal.removeEventListener('abort', close);
+      resolve(approved && !signal.aborted);
+    });
+    signal.addEventListener('abort', close, {once:true});
+  });
+}
+
 /** Dependencies are injectable so tests never launch a browser or log in. */
-async function runLogin({puppeteer, executablePath, helper, sleep = ms => new Promise(r => setTimeout(r, ms)),
-                         now = () => Date.now(), timeoutMs = 180000, pollMs = 1000,
-                         signal, notify = () => {}}) {
+async function runLogin({puppeteer, executablePath, helper, confirm = terminalConfirmation,
+                         now = () => Date.now(), timeoutMs = 600000, signal, notify = () => {}}) {
   if (!puppeteer || typeof puppeteer.launch !== 'function' || !helper ||
-      !Number.isFinite(timeoutMs) || timeoutMs <= 0 || !Number.isFinite(pollMs) || pollMs <= 0) {
+      typeof confirm !== 'function' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error('Invalid login setup.');
   }
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal?.addEventListener('abort', cancel, {once:true});
+  let timer, timedOut = false;
   let session, browser, succeeded = false, cleanupOk = true;
   let stage = 'prepare', failureStage = 'prepare', failureKind = 'Error';
   try {
@@ -148,28 +168,34 @@ async function runLogin({puppeteer, executablePath, helper, sleep = ms => new Pr
       notify('未能自动置前，请切换到独立浏览器窗口完成登录。');
     }
     stage = 'wait_for_login';
-    notify('请在新打开的抖音窗口自行登录并完成页面要求的验证。');
-    const until = now() + timeoutMs;
-    while (now() < until) {
-      if ((signal && signal.aborted) || (typeof browser.isConnected === 'function' && !browser.isConnected())) {
-        throw new Error('Login cancelled.');
-      }
-      const cookies = scopedCookies(await page.cookies(COOKIE_URL), now() / 1000);
-      if (cookies.some(cookie => cookie.name === 'sessionid')) {
-        stage = 'private_save';
-        await helper.commit(session, cookies);
-        succeeded = true;
-        break;
-      }
-      await sleep(pollMs);
+    browser.once?.('disconnected', cancel);
+    page.once?.('close', cancel);
+    timer = setTimeout(() => { timedOut = true; cancel(); }, timeoutMs);
+    if (signal?.aborted || controller.signal.aborted ||
+        (typeof browser.isConnected === 'function' && !browser.isConnected())) {
+      throw new Error('Login cancelled.');
     }
-    if (!succeeded) throw new Error('Login timed out.');
+    notify('请本人完成抖音官方验证。确认已登录且无风险提示后，在此终端输入 SAVE 并回车；如有风险提示，请输入取消或关闭登录窗口。');
+    if (await confirm(controller.signal) !== true || controller.signal.aborted) {
+      throw new DOMException('Login was not confirmed.', timedOut ? 'TimeoutError' : 'AbortError');
+    }
+    if (!officialLoginPage(page.url())) throw new Error('Official login page required.');
+    const cookies = scopedCookies(await page.cookies(COOKIE_URL), now() / 1000);
+    if (controller.signal.aborted || !officialLoginPage(page.url()) ||
+        !cookies.some(cookie => cookie.name === 'sessionid')) {
+      throw new Error('No confirmed session on the official page.');
+    }
+    stage = 'private_save';
+    await helper.commit(session, cookies);
+    succeeded = true;
   } catch (error) {
     // Failure details can contain account values or URLs.  The caller only
     // receives a fixed generic error after cleanup below.
     failureStage = stage;
     failureKind = errorKind(error);
   } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
     if (browser) { try { await browser.close(); } catch (_) {} }
     if (session) { try { await helper.cleanup(session); } catch (_) { cleanupOk = false; } }
   }
@@ -187,6 +213,12 @@ async function main() {
   if (process.argv.includes('--help')) {
     process.stdout.write('打开隔离的抖音登录窗口，由你本人完成登录；会话仅保存到本机私有状态目录。\n');
     return;
+  }
+  if (!process.stdin.isTTY) {
+    const error = new Error('Interactive terminal required.');
+    error.stage = 'interactive_input';
+    process.stderr.write('请在本机交互终端运行抖音登录，才能由本人确认保存。\n');
+    throw error;
   }
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -211,7 +243,7 @@ module.exports = {LOGIN_URL, COOKIE_URL, allowedRequest, officialLoginPage, erro
 if (require.main === module) {
   main().catch(error => {
     // Browser and helper exceptions may contain private values; never echo them.
-    const stages=['prepare','browser_launch','page_setup','navigation','wait_for_login','private_save'];
+    const stages=['interactive_input','prepare','browser_launch','page_setup','navigation','wait_for_login','private_save'];
     const kinds=['Error','TypeError','TimeoutError','ProtocolError','TargetCloseError','AbortError'];
     const diagnostic={stage:stages.includes(error && error.stage) ? error.stage : 'unknown',
       kind:kinds.includes(error && error.kind) ? error.kind : 'Error',

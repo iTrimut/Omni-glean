@@ -404,26 +404,32 @@ class InstallerTests(unittest.TestCase):
         self.target.mkdir();(self.target/'state').mkdir()
         (self.target/'platform_support.py').write_bytes((self.source/'platform_support.py').read_bytes())
         cookie=self.target/'state'/'douyin_cookie.txt'
-        real_run = subprocess.run
-        def browser(cmd, **kwargs):
-            if cmd[0] != '/synthetic/node':
-                # Windows ACL verification launches PowerShell; do not treat it
-                # as the synthetic browser or block real permission checks.
-                return real_run(cmd, **kwargs)
-            support=install._load_runtime_support(self.target)
+        support = install._load_runtime_support(self.target)
+        def browser(node, script, env):
+            self.assertEqual(node, '/synthetic/node')
+            self.assertEqual(script, self.target / 'setup_douyin_login.cjs')
             with cookie.open('xb') as stream:
-                support.prepare_private_output(cookie,fd=stream.fileno())
+                support.prepare_private_output(cookie, fd=stream.fileno())
                 stream.write(b'synthetic-session')
-            self.assertEqual(kwargs['env']['LOCAL_CONTENT_MONITOR_STATE_DIR'],str(self.target/'state'))
-            self.assertEqual(kwargs['env']['LOCAL_MONITOR_DOUYIN_COOKIE_FILE'],str(cookie))
-            self.assertEqual(kwargs['env']['LOCAL_MONITOR_PYTHON_PATH'],install.venv_python(self.target,'macos'))
-            self.assertEqual(kwargs['env']['LOCAL_MONITOR_CHROME_PATH'],'/synthetic/browser')
-            return subprocess.CompletedProcess(cmd,0,'private-browser-output\n未能自动置前，请切换到独立浏览器窗口完成登录。\n','private-browser-error')
-        err=io.StringIO()
-        with patch.object(install.subprocess,'run',side_effect=browser),contextlib.redirect_stderr(err):
-            install.login_douyin(self.target,'macos','/synthetic/node','/synthetic/browser')
-        self.assertNotIn('private-browser',err.getvalue())
-        self.assertIn('未能自动置前',err.getvalue())
+            self.assertEqual(env['LOCAL_CONTENT_MONITOR_STATE_DIR'], str(self.target / 'state'))
+            self.assertEqual(env['LOCAL_MONITOR_DOUYIN_COOKIE_FILE'], str(cookie))
+            self.assertEqual(env['LOCAL_MONITOR_PYTHON_PATH'], install.venv_python(self.target, 'macos'))
+            self.assertEqual(env['LOCAL_MONITOR_CHROME_PATH'], '/synthetic/browser')
+            return subprocess.CompletedProcess([], 0, 'private-browser-output', 'private-browser-error')
+        err = io.StringIO()
+        with patch.object(install, '_load_runtime_support', return_value=support), \
+             patch.object(support, 'run_douyin_login', side_effect=browser), contextlib.redirect_stderr(err):
+            install.login_douyin(self.target, 'macos', '/synthetic/node', '/synthetic/browser')
+        self.assertNotIn('private-browser', err.getvalue())
+
+    def test_login_distinguishes_saved_session_and_cleanup_failure(self):
+        support = install._load_runtime_support(self.source)
+        result = subprocess.CompletedProcess([], 2, 'private-browser-output', 'private-browser-error')
+        with patch.object(install, '_load_runtime_support', return_value=support), \
+             patch.object(support, 'run_douyin_login', return_value=result), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(install.LoginCleanupPending, '会话已保存') as error:
+                install.login_douyin(self.target, 'macos', '/synthetic/node')
+        self.assertNotIn('private-browser', str(error.exception))
 
     def test_health_requires_all_fresh_success_and_hides_target_ids(self):
         self.target.mkdir();state=self.target/'state';state.mkdir()

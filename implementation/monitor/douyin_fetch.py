@@ -17,6 +17,10 @@ import shutil
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from douyin_access import (AccessState, DouyinFetchError, DouyinNetworkError, DouyinRateLimited,
+                           DouyinResponseError, DouyinSessionUnavailable, DouyinVerificationRequired,
+                           retry_deadline)
+from platform_support import douyin_cookie_lock
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -32,10 +36,6 @@ BROWSER_PLATFORM = "MacIntel"  # Matches the simulated browser profile below.
 # A pagination checkpoint applies to the whole response, not just the
 # requested count. Retain every item within this defensive per-page bound.
 MAX_PAGE_ITEMS = 200
-
-
-class DouyinFetchError(RuntimeError):
-    """A real fetch failed; callers must not treat this as an empty success."""
 
 
 def cookie_file_path() -> Path:
@@ -204,18 +204,45 @@ def _normalize(payload: dict, limit: int, target=None) -> list[dict]:
 def _request_page(limit: int = 20, max_cursor: str = "0", target=None) -> dict:
     """Return a fresh API page; credentials and signed URLs never enter errors."""
     target = _target(target)
+    cookie = cookie_file_path()
     try:
-        from platform_support import douyin_cookie_lock
-        cookie_path = cookie_file_path()
-        with douyin_cookie_lock(cookie_path):
-            raw = cookie_path.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise DouyinFetchError("Douyin cookie file is missing or unreadable") from exc
+        # Serialize authorization checks and the request itself. A denial is
+        # durable before another author, process or login can use the session.
+        with douyin_cookie_lock(cookie):
+            access = AccessState.load(cookie)
+            if access.manual == "request_pending":
+                # The lock just became ours, so the previous request exited
+                # without recording a safe outcome.
+                access = AccessState(manual="verification_required", retry_at=access.retry_at)
+                access.save(cookie)
+            access.check()
+            try:
+                raw = cookie.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                raise DouyinSessionUnavailable("Douyin cookie file is missing or unreadable") from None
+            # A process loss or failed denial write must leave the session
+            # paused. Older installations may not yet have an access file.
+            AccessState(manual="request_pending").save(cookie)
+            try:
+                response = _get_response(limit, max_cursor, target, raw)
+                payload = _response_payload(response, cookie)
+            except (DouyinVerificationRequired, DouyinRateLimited):
+                raise  # The specific restriction replaced the pending marker.
+            except DouyinFetchError:
+                AccessState().save(cookie)
+                raise
+            AccessState().save(cookie)
+            return payload
+    except (OSError, ValueError):
+        raise DouyinSessionUnavailable("Douyin local session or access state is unavailable") from None
+
+
+def _get_response(limit: int, max_cursor: str, target: dict, raw: str):
     if not raw or "\n" in raw or "\r" in raw:
-        raise DouyinFetchError("Douyin cookie file must contain a single Cookie header")
+        raise DouyinSessionUnavailable("Douyin cookie file must contain a single Cookie header")
     cookies = dict(part.strip().split("=", 1) for part in raw.split(";") if "=" in part)
     if not cookies.get("sessionid"):
-        raise DouyinFetchError("Existing Douyin cookie file has no sessionid")
+        raise DouyinSessionUnavailable("Existing Douyin cookie file has no sessionid")
     try:
         from curl_cffi import requests
     except ImportError as exc:
@@ -229,7 +256,7 @@ def _request_page(limit: int = 20, max_cursor: str = "0", target=None) -> dict:
         "uifid": cookies.get("UIFID") or cookies.get("UIFID_TEMP", ""),
     }
     try:
-        response = requests.get(
+        return requests.get(
             API_URL,
             params=_params(limit, cookies, max_cursor, target=target),
             headers=headers,
@@ -242,20 +269,50 @@ def _request_page(limit: int = 20, max_cursor: str = "0", target=None) -> dict:
     except Exception:
         # A client exception can contain signed URLs or session data.  Suppress
         # exception chaining as well as the original message.
-        raise DouyinFetchError("Douyin HTTP request failed") from None
-    if response.status_code != 200:
-        raise DouyinFetchError(f"Douyin HTTP {response.status_code}; cookie/browser session may need refresh")
-    if not response.content:
-        raise DouyinFetchError("Douyin returned an empty HTTP body; not a successful poll")
-    try:
-        payload = response.json()
-    except (ValueError, TypeError):
-        raise DouyinFetchError("Douyin response was not JSON; verification may be required") from None
+        raise DouyinNetworkError("Douyin HTTP request failed") from None
+
+
+def _response_payload(response, cookie: Path) -> dict:
+    headers = getattr(response, "headers", {})
+    status = response.status_code
+    retry_after = headers.get("Retry-After")
+    limited = status == 429 or (status == 503 and bool(retry_after))
+    if not limited and status not in (200, 401, 403) and not 300 <= status < 400:
+        raise DouyinResponseError(f"Douyin HTTP {status}")
+
+    denied = status in (401, 403) or 300 <= status < 400
+    if status == 200:
+        content_type = headers.get("Content-Type", "").lower()
+        prefix = response.content[:256].lstrip().lower()
+        denied = "text/html" in content_type or prefix.startswith((b"<!doctype html", b"<html"))
+    payload = None
+    if not denied and response.content:
+        try:
+            payload = response.json()
+        except (ValueError, TypeError):
+            pass  # HTTP restrictions still apply when their bodies are not JSON.
+    if isinstance(payload, dict):
+        data = payload.get("data")
+        message = payload.get("status_msg")
+        verification_markers = ("安全风险", "访问受限", "登录环境存在风险", "验证码", "完成验证",
+                                "请先验证", "安全验证", "请先登录", "登录已过期", "captcha",
+                                "verification required", "login required")
+        denied = bool(payload.get("verify_check_info") or
+                      (isinstance(data, dict) and data.get("verify_check_info")) or
+                      (isinstance(message, str) and
+                       any(marker in message.casefold() for marker in verification_markers)))
+        limited = limited or payload.get("status_code") == 429
+    if denied or limited:
+        deadline = retry_deadline(retry_after, time.time()) if limited or retry_after else 0
+        AccessState(manual="verification_required" if denied else "", retry_at=deadline).save(cookie)
+        if denied:
+            raise DouyinVerificationRequired("Douyin access requires manual review; collection paused.")
+        raise DouyinRateLimited("Douyin collection paused until its retry deadline.")
     if not isinstance(payload, dict):
-        raise DouyinFetchError("Douyin JSON response was not an object")
-    if payload.get("status_code") != 0:
-        code = payload.get("status_code", "missing")
-        raise DouyinFetchError(f"Douyin API rejected request (status_code={code})")
+        raise DouyinResponseError("Empty or invalid Douyin JSON response")
+    code = payload.get("status_code")
+    if type(code) is not int or code != 0:
+        raise DouyinResponseError("Douyin API rejected the request")
     return payload
 
 

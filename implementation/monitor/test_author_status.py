@@ -80,6 +80,18 @@ class AuthorStatusTests(unittest.TestCase):
         self.assertEqual(targets['synthetic_b']['history_last_reason'], 'page_failed')
         self.assertNotIn('sensitive-exception-text', json.dumps(detailed, ensure_ascii=False))
 
+    def test_access_pause_is_visible_without_exposing_login_directory(self):
+        from douyin_access import AccessState
+        cookie = self.state / 'douyin_cookie.txt'
+        AccessState('.douyin-login-sensitive').save(cookie)
+        result = maintain.author_status(self.root, now=self.now)
+        self.assertEqual(result['douyin_access'], {'state':'verification_required'})
+        self.assertNotIn('sensitive', json.dumps(result))
+        deadline = int(self.now.timestamp()) + 3600
+        AccessState(retry_at=deadline).save(cookie)
+        result = maintain.author_status(self.root, now=self.now)
+        self.assertEqual(result['douyin_access'], {'state':'rate_limited', 'retry_at_unix':deadline})
+
     def test_old_attempt_is_explicitly_stale(self):
         self.make_db()
         later = datetime(2026, 11, 27, 2, tzinfo=timezone.utc)
@@ -121,7 +133,7 @@ class AuthorStatusTests(unittest.TestCase):
     def test_installed_cli_exposes_details_only_when_requested(self):
         self.make_db()
         source = Path(maintain.__file__).parent
-        for name in ('maintain.py','targets.py','platform_support.py','secure_cookie_storage.py','setup_support.py'):
+        for name in ('maintain.py','targets.py','platform_support.py','secure_cookie_storage.py','setup_support.py','douyin_access.py'):
             shutil.copy2(source/name, self.root/name)
         for extra, expected in (([], False), (['--local-details'], True)):
             proc = subprocess.run([sys.executable, '-B', str(self.root/'maintain.py'),

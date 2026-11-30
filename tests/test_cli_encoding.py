@@ -56,7 +56,7 @@ class CliEncodingTests(unittest.TestCase):
             state = root/'state'; state.mkdir(mode=0o700)
             if os.name == 'nt':
                 prepare_private_directory(state)
-            for name in ('maintain.py','targets.py','platform_support.py','secure_cookie_storage.py','setup_support.py'):
+            for name in ('maintain.py','targets.py','platform_support.py','secure_cookie_storage.py','setup_support.py','douyin_access.py'):
                 shutil.copy2(MONITOR/name, root/name)
             config = root/'targets.json'
             config.write_text(json.dumps([{'platform':'douyin','account_id':'synthetic','name':'示例😀'}],
