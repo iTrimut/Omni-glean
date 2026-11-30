@@ -128,6 +128,52 @@ class ResumeInstallTests(unittest.TestCase):
         self.assertEqual(token.read_bytes(),original)
         deps.assert_not_called();qr.assert_not_called();activate.assert_not_called()
 
+    def test_cleanup_pending_reuses_saved_session_after_profile_cleanup(self):
+        kwargs = {'author':'douyin=synthetic_id'}
+        profile = self.target / 'state' / '.douyin-login-synthetic'
+        cookie = self.target / 'state' / 'douyin_cookie.txt'
+
+        def save_and_report_cleanup(*_):
+            install._write_private(cookie, b'sessionid=synthetic')
+            profile.mkdir()
+            raise install.LoginCleanupPending('synthetic cleanup pending')
+
+        code, _, _, _, qr, activate = self.invoke(self.args('--activate', **kwargs), login=save_and_report_cleanup)
+        self.assertEqual(code, 1)
+        qr.assert_called_once()
+        activate.assert_not_called()
+        code, _, error, _, qr, activate = self.invoke(self.args('--activate', '--resume', **kwargs))
+        self.assertEqual(code, 1)
+        self.assertIn('会话已保存', error)
+        qr.assert_not_called()
+        activate.assert_not_called()
+        profile.rmdir()
+        for invalid in (b'', b'msToken=synthetic', b'sessionid=', b'sessionid=a\nb',
+                        b'sessionid=a; sessionid=b', b'sessionid=' + b'a' * 32769):
+            with self.subTest(invalid_length=len(invalid)):
+                cookie.write_bytes(invalid)
+                code, _, error, _, qr, activate = self.invoke(self.args('--activate', '--resume', **kwargs))
+                self.assertEqual(code, 1)
+                self.assertIn('无法确认已保存', error)
+                qr.assert_not_called()
+                activate.assert_not_called()
+        cookie.write_bytes(b'sessionid=synthetic')
+        access = cookie.with_name(cookie.name + '.access.json')
+        install._write_private(access, b'{"manual":"verification_required","retry_at":0}')
+        code, _, error, _, qr, activate = self.invoke(self.args('--activate', '--resume', **kwargs))
+        self.assertEqual(code, 1)
+        self.assertIn('无法确认已保存', error)
+        qr.assert_not_called()
+        activate.assert_not_called()
+        deadline = b'{"manual":"","retry_at":253402300000}'
+        access.write_bytes(deadline)
+        code, output, error, _, qr, activate = self.invoke(self.args('--activate', '--resume', **kwargs))
+        self.assertEqual(code, 0, error)
+        self.assertEqual(json.loads(output)['douyin_login'], 'completed_locally')
+        qr.assert_not_called()
+        activate.assert_called_once()
+        self.assertEqual(access.read_bytes(), deadline)
+
     def test_recovery_starts_collector_only_after_releasing_run_lock(self):
         self.prepare()
         observed = []

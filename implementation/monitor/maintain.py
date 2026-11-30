@@ -260,6 +260,19 @@ def author_status(root: Path = ROOT, *, local_details: bool = False, now=None) -
                             'history_last_reason': reason if reason in reasons else None})
     result = {'ok': True, 'at': clock.isoformat(), 'summary': summary,
               'note': '结果是上次记录，不保证当前任务或平台访问正常。'}
+    if 'douyin' in summary:
+        from douyin_access import AccessState
+        try:
+            access = AccessState.load(state / 'douyin_cookie.txt')
+        except (ValueError, OSError):
+            result['douyin_access'] = {'state': 'local_state_unavailable'}
+        else:
+            if access.manual == 'request_pending':
+                result['douyin_access'] = {'state': 'request_pending'}
+            elif access.manual:
+                result['douyin_access'] = {'state': 'verification_required'}
+            elif access.retry_at > clock.timestamp():
+                result['douyin_access'] = {'state': 'rate_limited', 'retry_at_unix': access.retry_at}
     if local_details:
         result['targets'] = details
     return result
@@ -502,7 +515,7 @@ def enable_xtuis(token: str, root: Path = ROOT) -> dict:
 
 
 def _diagnostic(text: str) -> str:
-    stages = {'prepare', 'browser_launch', 'page_setup', 'navigation', 'wait_for_login', 'private_save'}
+    stages = {'prepare', 'browser_launch', 'page_setup', 'navigation', 'wait_for_login', 'private_save', 'interactive_input'}
     kinds = {'Error', 'TypeError', 'TimeoutError', 'ProtocolError', 'TargetCloseError', 'AbortError'}
     prefix = 'YEREN_LOGIN_STATUS '
     for line in reversed((text or '').splitlines()):
@@ -558,18 +571,19 @@ def login_douyin(root: Path = ROOT) -> None:
     else:
         env.pop('LOCAL_MONITOR_CHROME_PATH', None)
     print('将打开本安装独立的抖音登录窗口，请本人扫码或完成验证。若窗口没有显示，请切换到 Chrome 或 Edge，在窗口列表中查找抖音页面。', file=sys.stderr, flush=True)
-    result = subprocess.run([node, str(script)], cwd=root, env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, timeout=360)
-    if '未能自动置前，请切换到独立浏览器窗口完成登录。' in (result.stdout or '').splitlines():
-        print('未能自动置前，请切换到独立浏览器窗口完成登录。', file=sys.stderr)
+    from platform_support import run_douyin_login, is_private_file
+    result = run_douyin_login(node, script, env)
     if result.returncode == 2:
         raise RuntimeError('抖音会话已更新，但临时浏览器资料清理失败；请检查本机 state 目录。')
     if result.returncode != 0:
         diagnostic = _diagnostic(result.stderr)
-        if any('stage='+stage+',' in diagnostic for stage in ('prepare', 'browser_launch', 'page_setup', 'navigation', 'wait_for_login')):
-            raise RuntimeError('抖音登录未完成；原有会话已保留。' + diagnostic)
+        if any('stage='+stage+',' in diagnostic for stage in ('browser_launch', 'page_setup', 'navigation', 'wait_for_login')):
+            raise RuntimeError('抖音登录未完成；原有会话已保留，抖音采集保持暂停。' + diagnostic)
+        if 'stage=interactive_input,' in diagnostic:
+            raise RuntimeError('抖音登录未开始。请在本机交互终端运行，原有会话和采集状态均已保留。' + diagnostic)
+        if 'stage=prepare,' in diagnostic:
+            raise RuntimeError('抖音登录准备未完成；原有会话已保留，请检查本机采集状态。' + diagnostic)
         raise RuntimeError('抖音登录结果未确认，无法确定会话是否已更新；请检查临时浏览器资料和采集状态。' + diagnostic)
-    from platform_support import is_private_file
     if not is_private_file(root / 'state' / 'douyin_cookie.txt'):
         raise PermissionError('抖音会话权限未通过检查，请暂停使用并检查本机权限。')
     print('抖音会话已更新；后台任务未改动。是否采集成功须等待下一轮并检查采集状态。')

@@ -75,9 +75,9 @@ class PushMaintenanceTests(unittest.TestCase):
                             'author':'synthetic', 'title':post, 'text':'synthetic-'+post,
                             'url':'https://example.invalid/'+post, 'published_at':stamp,
                             'images':[], 'identity_basis':'response_sec_uid'})
-        with patch.object(monitor, 'ARCHIVE', self.root/'archive'):
+        with patch.object(monitor, 'ARCHIVE', self.root/'archive'), patch.object(monitor, 'STATE', self.state):
             multi_monitor._persist_page(db, {'platform':'douyin','account_id':'synthetic'},
-                                        {'records':records}, cursor=None, state='complete', reason=None)
+                                        {'records':records, 'continuity':'complete', 'complete':True}, requested_cursor=None)
             monitor.sync_markdown(db)
         if recent_state != 'pending':
             db.execute("UPDATE deliveries SET status=? WHERE post_id='newest'", (recent_state,))

@@ -137,10 +137,16 @@ def prepare_private_directory(path: Path | str) -> Path:
 
 
 def prepare() -> Path:
+    from douyin_access import AccessState
+    from platform_support import douyin_cookie_lock
     state = private_state_dir()
+    cookie = state / 'douyin_cookie.txt'
     session = Path(tempfile.mkdtemp(prefix=".douyin-login-", dir=state))
     try:
         _harden_session(session)
+        with douyin_cookie_lock(cookie):
+            access = AccessState.load(cookie)
+            AccessState(manual=session.name, retry_at=access.retry_at).save(cookie)
     except Exception:
         shutil.rmtree(session, ignore_errors=True)
         raise
@@ -156,6 +162,34 @@ def _session(path: str) -> Path:
         session.parent.resolve() != state or not re.fullmatch(r"\.douyin-login-[A-Za-z0-9_-]+", session.name)):
         raise ValueError("Temporary session is invalid.")
     return session
+
+
+def _valid_cookie_value(value) -> bool:
+    return (isinstance(value, str) and 0 < len(value) <= 8192 and value.isascii()
+            and all(33 <= ord(char) <= 126 and char != ';' for char in value))
+
+
+def confirmed_cookie_available(path: Path) -> bool:
+    """Check saved credentials and the manual gate without changing a rate deadline."""
+    from douyin_access import AccessState
+    from platform_support import douyin_cookie_lock, is_private_file
+    try:
+        with douyin_cookie_lock(path):
+            if AccessState.load(path).manual or not is_private_file(path):
+                return False
+            with path.open('rb') as stream:
+                raw = stream.read(32769)
+            if len(raw) > 32768:
+                return False
+            names = set()
+            for part in raw.decode('ascii').split(';'):
+                name, _, value = part.lstrip(' ').partition('=')
+                if name not in COOKIE_NAMES or name in names or not _valid_cookie_value(value):
+                    return False
+                names.add(name)
+            return 'sessionid' in names
+    except (OSError, ValueError):
+        return False
 
 
 def cookie_header(cookies, *, now=None) -> str:
@@ -178,7 +212,7 @@ def cookie_header(cookies, *, now=None) -> str:
             not (cookie_path == "/" or request_path == cookie_path or
                  request_path.startswith(cookie_path.rstrip("/") + "/"))):
             continue
-        if not isinstance(value, str) or not value or len(value) > 8192 or any(ord(c) < 33 or ord(c) == 127 or c == ";" for c in value):
+        if not _valid_cookie_value(value):
             raise ValueError("Browser cookie value is invalid.")
         expires = item.get("expires")
         if isinstance(expires, (int, float)) and not isinstance(expires, bool) and expires > 0 and expires <= now:
@@ -195,12 +229,17 @@ def cookie_header(cookies, *, now=None) -> str:
 
 
 def commit(session_path: str, cookies) -> None:
-    _session(session_path)
+    from douyin_access import AccessState
+    session = _session(session_path)
     header = cookie_header(cookies)
     target = _destination(private_state_dir() / "douyin_cookie.txt")
     from platform_support import douyin_cookie_lock
     with douyin_cookie_lock(target):
+        access = AccessState.load(target)
+        if access.manual != session.name:
+            raise ValueError("A newer login attempt superseded this session.")
         private_write(_destination(target), header)
+        AccessState(retry_at=access.retry_at).save(target)
 
 
 def commit_ths(value) -> None:

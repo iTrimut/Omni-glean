@@ -83,14 +83,57 @@ class PaginationTests(unittest.TestCase):
                 ('A','70'):complete([post('A','old4')])}
         result,calls,_,_=self.run_pages(second)
         self.assertEqual(calls,[('A',None),('A','80'),('A','70')])
-        self.assertEqual(self.progress(),(None,'complete',None))
+        self.assertEqual(self.progress(),('95','partial',None))
         self.assertTrue({'new2','old3','old4'} <= self.saved())
-        self.assertEqual(result[0]['history_state'],'complete')
-        # A complete traversal permits a new one on the next scheduled run.
-        result,calls,_,_=self.run_pages({('A',None):more([post('A','new3')],'60'),
-            ('A','60'):complete([post('A','old5')])})
-        self.assertEqual(calls,[('A',None),('A','60')])
+        self.assertEqual(result[0]['history_state'],'partial')
+        # A known pinned item did not prove the new gap empty. A further head
+        # change queues *another* gap while finishing the first one.
+        result,calls,_,_=self.run_pages({('A',None):more([post('A','new3')],'120'),
+            ('A','95'):more([post('A','between1')],'100'),
+            ('A','120'):more([post('A','between2')],'95')})
+        self.assertEqual(calls,[('A',None),('A','95'),('A','120')])
         self.assertEqual(self.progress(),(None,'complete',None))
+        self.assertTrue({'between1','between2'} <= self.saved())
+
+    def test_stable_head_skips_history_until_periodic_recheck(self):
+        head=more([post('A','head')],'100')
+        with patch.object(multi_monitor.time,'time',return_value=1000):
+            self.run_pages({('A',None):head,('A','100'):complete([post('A','old')])})
+        with patch.object(multi_monitor.time,'time',return_value=1300):
+            result,calls,_,_=self.run_pages({('A',None):head})
+        self.assertEqual(calls,[('A',None)])
+        self.assertEqual(result[0]['history_state'],'complete')
+        with patch.object(multi_monitor.time,'time',return_value=1000+multi_monitor.HISTORY_RECHECK_SECONDS):
+            _,calls,_,_=self.run_pages({('A',None):head,('A','100'):complete([post('A','backdated')])})
+        self.assertEqual(calls,[('A',None),('A','100')])
+        self.assertIn('backdated',self.saved())
+
+    def test_legacy_checkpoint_resumes_and_current_head_is_verified_independently(self):
+        self.db.execute("CREATE TABLE monitor_scan_progress(source TEXT,target_id TEXT,cursor TEXT,"
+                        "state TEXT,reason TEXT,PRIMARY KEY(source,target_id))")
+        self.db.execute("INSERT INTO monitor_scan_progress VALUES ('douyin','A','80','partial',NULL)")
+        self.db.commit()
+        result,calls,_,_=self.run_pages({('A',None):more([post('A','new')],'130'),
+            ('A','80'):complete([post('A','old')]),
+            ('A','130'):more([post('A','overflow')],'100')})
+        self.assertEqual(calls,[('A',None),('A','80'),('A','130')])
+        self.assertEqual(result[0]['history_state'],'partial')
+        self.assertEqual(self.progress(),('100','partial',None))
+        self.run_pages({('A',None):more([post('A','new')],'130'),('A','100'):complete([])})
+        self.assertEqual(self.progress(),(None,'complete',None))
+        self.assertEqual(self.saved(),{'new','overflow','old'})
+
+    def test_legacy_complete_without_head_boundary_gets_verified_once(self):
+        self.db.execute("CREATE TABLE monitor_scan_progress(source TEXT,target_id TEXT,cursor TEXT,"
+                        "state TEXT,reason TEXT,PRIMARY KEY(source,target_id))")
+        self.db.execute("INSERT INTO monitor_scan_progress VALUES ('douyin','A',NULL,'complete',NULL)")
+        self.db.commit()
+        head=more([post('A','head')],'100')
+        result,calls,_,_=self.run_pages({('A',None):head,('A','100'):complete([post('A','missed')])})
+        self.assertEqual(calls,[('A',None),('A','100')])
+        self.assertEqual(result[0]['history_state'],'complete')
+        self.assertIn('missed',self.saved())
+        self.assertEqual(self.run_pages({('A',None):head})[1],[('A',None)])
 
     def test_targets_have_independent_history_and_request_spacing(self):
         pages={('A',None):more([post('A','a0')],'100'),('A','100'):more([post('A','a1')],'90'),
